@@ -1597,6 +1597,48 @@ pub extern "C" fn keyfold_resolve_endpoint_edit(
     })
 }
 
+/// Work out what a command line edit saves and what to show for approval.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_plan_item_edit(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_migration::item_edit::{EditableItem, ItemEdit, plan_item_edit};
+    use keyfold_migration::json::{JsonValue, parse_json};
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let kind = json.get_str("kind").ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let current = json.get("current").and_then(EditableItem::from_json).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let ids = json.get("fieldIds").and_then(JsonValue::as_array).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let ids = ids.iter().map(JsonValue::as_str).collect::<Option<Vec<_>>>().ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let out = match ItemEdit::from_json(&json).and_then(|edit| plan_item_edit(kind, &current, &ids, &edit)) {
+            Ok(plan) => plan.to_json(),
+            Err(refused) => refused.to_json(),
+        };
+        unsafe { write_buffer(out_json_utf8, out.to_json_string().into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Check a command line request for a new item and work out what to show for approval.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_describe_new_item(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_migration::item_edit::{FieldChange, describe_new_item};
+    use keyfold_migration::json::{JsonValue, obj, parse_json};
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let out = match describe_new_item(&json) {
+            Ok(changes) => obj(vec![("changes", JsonValue::Array(changes.iter().map(FieldChange::to_json).collect()))]),
+            Err(refused) => refused.to_json(),
+        };
+        unsafe { write_buffer(out_json_utf8, out.to_json_string().into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
 /// Resolve display metadata with field identifiers only. The ordinary
 /// endpoint request contains neither concealed fields nor their values.
 #[unsafe(no_mangle)]
@@ -1779,6 +1821,22 @@ pub extern "C" fn keyfold_head_first(
         let a = unsafe { read_fixed::<32>(left)? };
         let b = unsafe { read_fixed::<32>(right)? };
         Ok(i32::from(keyfold_sync::head_order((left_ms, &a), (right_ms, &b)).is_lt()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_conflict_choices(heads: *const u8, count: usize, out: *mut KeyfoldBuffer) -> i32 {
+    use keyfold_sync::HeadContent::{Deleted, Live, Purged};
+    ffi_guard(|| {
+        let heads = unsafe { read_slice(heads, count)? }.iter().map(|head| match head {
+            0 => Ok(Live),
+            1 => Ok(Deleted),
+            2 => Ok(Purged),
+            _ => Err(KF_ERR_MALFORMED_ENCODING),
+        });
+        let choices = keyfold_sync::conflict_choices(&heads.collect::<Result<Vec<_>, _>>()?);
+        unsafe { write_buffer(out, choices.into_iter().map(u8::from).collect())? };
+        Ok(KF_OK)
     })
 }
 

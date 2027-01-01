@@ -55,6 +55,10 @@ class ProfileAndInteropTest {
         val root = a + byteArrayOf(0)
         assertTrue(KeyfoldNative.graphHeads(scope + child).contentEquals(byteArrayOf(1) + a))
         assertTrue(KeyfoldNative.graphHeads(scope + child + root).contentEquals(byteArrayOf(0) + b))
+        assertTrue(KeyfoldNative.conflictChoices(byteArrayOf(0, 2, 1)).contentEquals(byteArrayOf(1, 0, 1)))
+        assertTrue(KeyfoldNative.conflictChoices(byteArrayOf(0, 2)).contentEquals(byteArrayOf(0, 0)))
+        assertTrue(KeyfoldNative.conflictChoices(byteArrayOf()).isEmpty())
+        assertThrows(Exception::class.java) { KeyfoldNative.conflictChoices(byteArrayOf(0, 3)) }
         val history = KeyfoldNative.wrapHistory(byteArrayOf(), a, b)
         assertEquals(66, KeyfoldNative.wrapHistory(history, b, byteArrayOf()).size)
         assertTrue(KeyfoldNative.wrapHistory(history, a, byteArrayOf()).isEmpty())

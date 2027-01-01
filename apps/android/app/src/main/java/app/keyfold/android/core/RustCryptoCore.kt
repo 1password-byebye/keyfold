@@ -171,6 +171,7 @@ internal object KeyfoldNative {
     @JvmStatic external fun wrapMatchesSpace(data: ByteArray, space: ByteArray): Boolean
     @JvmStatic external fun batchManifest(data: ByteArray, reading: Boolean): ByteArray
     @JvmStatic external fun graphHeads(data: ByteArray): ByteArray
+    @JvmStatic external fun conflictChoices(versions: ByteArray): ByteArray
     @JvmStatic external fun recordSupported(bytes: ByteArray): Boolean
     @JvmStatic external fun wrapHistory(history: ByteArray, current: ByteArray, next: ByteArray): ByteArray
     @JvmStatic external fun historyHeads(handle: Long): ByteArray

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64ct::{Base64, Encoding};
 use keyfold_crypto::{KeyGeneration, RecordParents, SealedRecord, VaultId, VaultRootKey};
-use keyfold_sync::Scope as SyncScope;
+use keyfold_sync::{HeadContent, Scope as SyncScope};
 use sha2::{Digest, Sha256};
 
 use crate::models::{
@@ -657,6 +657,21 @@ fn evaluate_entity_dag(entity_recs: &[&AuthenticatedRecord], scope: SyncScope) -
     }
 }
 
+/// The versions of an item that the user has to choose from. Empty without a conflict.
+fn conflict_choices(heads: &[LoginItem]) -> Vec<LoginItem> {
+    let contents: Vec<HeadContent> = heads.iter().map(|head| {
+        if head.is_permanently_deleted {
+            HeadContent::Purged
+        } else if head.is_deleted {
+            HeadContent::Deleted
+        } else {
+            HeadContent::Live
+        }
+    }).collect();
+    let choices = keyfold_sync::conflict_choices(&contents);
+    heads.iter().zip(choices).filter(|(_, choice)| *choice).map(|(head, _)| head.clone()).collect()
+}
+
 fn evaluate_history(
     records: Vec<AuthenticatedRecord>,
     vault_id: &[u8; 16],
@@ -778,10 +793,6 @@ fn evaluate_history(
             }
             DagOutcome::Resolved(head_hexes) => {
                 all_heads.extend(head_hexes.iter().cloned());
-                let head_rev_bytes: Vec<[u8; 32]> = head_hexes
-                    .iter()
-                    .filter_map(|h| by_rev.get(h).map(|r| r.revision_id))
-                    .collect();
                 let mut head_items: Vec<LoginItem> = head_hexes
                     .iter()
                     .filter_map(|h| match by_rev.get(h).map(|r| &r.payload) {
@@ -825,8 +836,11 @@ fn evaluate_history(
                     .cloned()
                     .collect();
 
+                // A merge takes the first other head. One that was deleted for good holds nothing, so it comes last.
+                let mut heads: Vec<&LoginItem> = head_items.iter().collect();
+                heads.sort_by_key(|head| head.is_permanently_deleted);
                 let normalize = |it: &mut LoginItem| {
-                    it.head_revision_ids = head_rev_bytes.clone();
+                    it.head_revision_ids = heads.iter().filter_map(|head| head.revision_id_bytes()).collect();
                     if !active_vault_ids.contains(&it.vault_id)
                         && let Some(ref fb) = fallback_vault_id
                     {
@@ -843,29 +857,22 @@ fn evaluate_history(
                     if !non_purged.is_empty() {
                         item_head_branches.insert(item_id.clone(), non_purged);
                     }
+                    let choices = conflict_choices(&head_items);
+                    if !choices.is_empty() && let Some(primary) = active_heads.first().or(archived_heads.first()) {
+                        conflicts.push(ConflictBranch {
+                            id: item_id,
+                            item_title: primary.title.clone(),
+                            domain: primary.primary_domain().to_string(),
+                            branches: choices,
+                        });
+                    }
                 }
 
                 if let Some(mut primary) = active_heads.into_iter().next() {
                     normalize(&mut primary);
-                    if head_items.len() > 1 {
-                        conflicts.push(ConflictBranch {
-                            id: item_id,
-                            item_title: primary.title.clone(),
-                            domain: primary.primary_domain().to_string(),
-                            branches: head_items,
-                        });
-                    }
                     resolved_items.push(primary);
                 } else if let Some(mut primary) = archived_heads.into_iter().next() {
                     normalize(&mut primary);
-                    if head_items.len() > 1 {
-                        conflicts.push(ConflictBranch {
-                            id: item_id,
-                            item_title: primary.title.clone(),
-                            domain: primary.primary_domain().to_string(),
-                            branches: head_items,
-                        });
-                    }
                     archived_items.push(primary);
                 } else if let Some(mut primary) = trashed_heads.into_iter().next() {
                     normalize(&mut primary);

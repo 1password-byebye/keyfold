@@ -836,11 +836,53 @@
   "cli_authWindowTitle": {
     "message": "Authorization cache window"
   },
+  "cli_changeCleared": {
+    "message": "Removed"
+  },
+  "cli_changeSecret": {
+    "message": "New value, not shown here"
+  },
   "cli_enableTitle": {
     "message": "Enable CLI (kfold) integration"
   },
   "cli_errAuthFailed": {
     "message": "Biometric or system authentication failed"
+  },
+  "cli_field_databaseName": {
+    "message": "Database Name"
+  },
+  "cli_field_dbEngine": {
+    "message": "Database Engine"
+  },
+  "cli_field_domains": {
+    "message": "Websites"
+  },
+  "cli_field_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "cli_field_envPrefix": {
+    "message": "Env Variable Prefix"
+  },
+  "cli_field_host": {
+    "message": "Host"
+  },
+  "cli_field_notes": {
+    "message": "Notes"
+  },
+  "cli_field_password": {
+    "message": "Password"
+  },
+  "cli_field_port": {
+    "message": "Port"
+  },
+  "cli_field_provider": {
+    "message": "Provider"
+  },
+  "cli_field_title": {
+    "message": "Name"
+  },
+  "cli_field_username": {
+    "message": "Username"
   },
   "cli_fieldCaps": {
     "message": "Capabilities"
@@ -920,6 +962,15 @@
   "cli_noActiveSessions": {
     "message": "No active CLI or Agent sessions."
   },
+  "cli_promptArchiveTitle": {
+    "message": "CLI requests archiving an item"
+  },
+  "cli_promptDeleteTitle": {
+    "message": "CLI requests deleting an item"
+  },
+  "cli_promptEditTitle": {
+    "message": "CLI requests editing an item"
+  },
   "cli_promptInjectTitle": {
     "message": "CLI requests secret template rendering"
   },
@@ -928,6 +979,9 @@
   },
   "cli_promptReadTitle": {
     "message": "CLI requests plaintext secret read"
+  },
+  "cli_promptRestoreTitle": {
+    "message": "CLI requests restoring an item"
   },
   "cli_promptRunTitle": {
     "message": "CLI requests secret-injected command execution"

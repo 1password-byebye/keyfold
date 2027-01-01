@@ -939,6 +939,17 @@ impl VaultController {
         self.state.lock().unwrap().last_active.elapsed().as_secs()
     }
 
+    /// Stores a new version of an item to the byte, as it can arrive from another device.
+    #[cfg(test)]
+    pub(crate) fn store_as_is(&self, mut item: LoginItem) {
+        let mut st = self.state.lock().unwrap();
+        let previous = item.revision_id_bytes();
+        let mut revision = [0u8; 32];
+        fill_random(&mut revision).unwrap();
+        item.revision_id_base64 = Base64::encode_string(&revision);
+        self.persist_sealed_update_locked(&mut st, item, previous, None, true, None).unwrap();
+    }
+
     pub(crate) fn set_auto_lock(&self, minutes: i32, epoch: u64) -> Result<i32, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() || st.session_epoch != epoch { return Err("extension.locked".into()); }
@@ -2448,16 +2459,18 @@ impl VaultController {
     }
 
     pub fn archive_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
+        self.archive_version_at(item_id, None, now)
+    }
+
+    /// `seen` is the version that the user agreed to archive. No other one is touched.
+    pub(crate) fn archive_version_at(
+        &self, item_id: &str, seen: Option<&LoginItem>, now: u64,
+    ) -> Result<LoginItem, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() {
             return Err("保险库已锁定，请先解锁".to_string());
         }
-        let old = st
-            .items
-            .iter()
-            .find(|i| i.id == item_id)
-            .cloned()
-            .ok_or_else(|| "未找到目标条目".to_string())?;
+        let old = find_version(&st.items, item_id, seen)?.ok_or_else(|| "未找到目标条目".to_string())?;
         let profile = active_profile_from(&st)
             .cloned()
             .ok_or_else(|| "未选择身份".to_string())?;
@@ -2490,16 +2503,18 @@ impl VaultController {
     }
 
     pub fn unarchive_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
+        self.unarchive_version_at(item_id, None, now)
+    }
+
+    /// `seen` is the version that the user agreed to restore. No other one is touched.
+    pub(crate) fn unarchive_version_at(
+        &self, item_id: &str, seen: Option<&LoginItem>, now: u64,
+    ) -> Result<LoginItem, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() {
             return Err("保险库已锁定，请先解锁".to_string());
         }
-        let old = st
-            .archived_items
-            .iter()
-            .find(|i| i.id == item_id)
-            .cloned()
-            .ok_or_else(|| "未找到目标存档条目".to_string())?;
+        let old = find_version(&st.archived_items, item_id, seen)?.ok_or_else(|| "未找到目标存档条目".to_string())?;
         let profile = active_profile_from(&st)
             .cloned()
             .ok_or_else(|| "未选择身份".to_string())?;
@@ -2544,17 +2559,18 @@ impl VaultController {
     }
 
     pub fn delete_item_at(&self, item_id: &str, now: u64) -> Result<(), String> {
+        self.delete_version_at(item_id, None, now)
+    }
+
+    /// `seen` is the version that the user agreed to delete. No other one is touched.
+    pub(crate) fn delete_version_at(
+        &self, item_id: &str, seen: Option<&LoginItem>, now: u64,
+    ) -> Result<(), String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() {
             return Err("保险库已锁定，请先解锁".to_string());
         }
-        let Some(old) = st
-            .items
-            .iter()
-            .chain(st.archived_items.iter())
-            .find(|i| i.id == item_id)
-            .cloned()
-        else {
+        let Some(old) = find_version(st.items.iter().chain(&st.archived_items), item_id, seen)? else {
             return Ok(());
         };
         let profile = active_profile_from(&st)
@@ -2582,16 +2598,26 @@ impl VaultController {
     }
 
     pub fn restore_deleted_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
+        self.restore_deleted_version_at(item_id, None, now)
+    }
+
+    /// `seen` is the version that the user agreed to restore. No other one with content is touched.
+    pub(crate) fn restore_deleted_version_at(
+        &self, item_id: &str, seen: Option<&LoginItem>, now: u64,
+    ) -> Result<LoginItem, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() {
             return Err("保险库已锁定，请先解锁".to_string());
         }
-        let old = st
-            .deleted_items
-            .iter()
-            .find(|i| i.id == item_id)
-            .cloned()
-            .ok_or_else(|| "未找到最近删除中的条目".to_string())?;
+        let mut old = find_version(&st.deleted_items, item_id, seen)?.ok_or_else(|| "未找到最近删除中的条目".to_string())?;
+        if seen.is_some() {
+            // A deleted item is not listed as a conflict, so whoever agreed to this version does not
+            // know of another one. It stays, and the app asks which one to keep. A version that was
+            // deleted for good is empty and leaves nothing to choose.
+            let with_content = st.item_head_branches.get(item_id).into_iter().flatten();
+            let with_content: Vec<_> = with_content.filter_map(LoginItem::revision_id_bytes).collect();
+            old.head_revision_ids.retain(|head| !with_content.contains(head));
+        }
         let profile = active_profile_from(&st)
             .cloned()
             .ok_or_else(|| "未选择身份".to_string())?;
@@ -3345,26 +3371,34 @@ impl VaultController {
                 out
             }
         };
-        updated.username = updated.username.trim().to_string();
-        updated.notes = updated.notes.trim().to_string();
-        updated.title = updated.title.trim().to_string();
+        // Text that the update leaves alone stays as it is stored: an import keeps it to the byte.
+        for (text, stored) in [
+            (&mut updated.username, &latest.username),
+            (&mut updated.notes, &latest.notes),
+            (&mut updated.title, &latest.title),
+        ] {
+            if text != stored {
+                *text = text.trim().to_string();
+            }
+        }
         if updated.title.is_empty() {
             return Err("请填写条目名称".to_string());
         }
 
+        let username = updated.username.trim();
         let unchanged_login_identity = latest.item_kind == VaultItemKind::Login
             && latest.vault_id == updated.vault_id
-            && latest.username.trim() == updated.username
+            && latest.username.trim() == username
             && same_domain_set_ci(&latest.domains, &updated.domains);
         if !allow_duplicate_username
             && updated.item_kind == VaultItemKind::Login
             && !unchanged_login_identity
-            && !updated.username.is_empty()
+            && !username.is_empty()
             && !updated.domains.is_empty()
             && has_overlapping_login_username_locked(
                 &st,
                 &updated.vault_id,
-                &updated.username,
+                username,
                 &updated.domains,
                 Some(&updated.id),
             )
@@ -3601,7 +3635,7 @@ impl VaultController {
                     && !clean_user.is_empty()
                     && !clean_domains.is_empty()
                     && existing_site.iter().any(|a| {
-                        a.username == clean_user
+                        a.username.trim() == clean_user
                             && Some(a.id.as_str()) != input.existing_id.as_deref()
                             && domains_overlap_bidirectional(&a.domains, &clean_domains)
                     })
@@ -3663,20 +3697,9 @@ impl VaultController {
             }
         };
         if !import_write && input.item_kind == VaultItemKind::Database
-            && let Some(old) = old_item.as_ref().filter(|i| i.item_kind == VaultItemKind::Database)
-            && let Some(mut retained) = keyfold_migration::displaced_database_address(
-                old.dev_meta.database_fields(), &input.dev_meta.host,
-            )
+            && let Some(old) = old_item.as_ref()
         {
-            let field = ExtraField {
-                id: retained.retained_role.new_field_id(),
-                field_type: if retained.field_type == "url" { ExtraFieldType::Url } else { ExtraFieldType::Password },
-                label: std::mem::take(&mut retained.label),
-                value: std::mem::take(&mut retained.value),
-                region: String::new(),
-                postal: String::new(),
-            };
-            sections.push(FieldSection { id: Uuid::new_v4().to_string(), name: String::new(), fields: vec![field] });
+            sections.extend(displaced_address_section(old, &input.dev_meta.host));
         }
         // Normalize OTP fields while preserving non-default parameters and expanding multi-account
         // `otpauth-migration://` URIs losslessly (`F369`).
@@ -6437,6 +6460,39 @@ fn accounts_for_group_key_locked(
     }
 }
 
+/// Keeps a database address that `new_host` replaces, if it says more than the fields show.
+pub(crate) fn displaced_address_section(old: &LoginItem, new_host: &str) -> Option<FieldSection> {
+    if old.item_kind != VaultItemKind::Database {
+        return None;
+    }
+    let mut retained = keyfold_migration::displaced_database_address(old.dev_meta.database_fields(), new_host)?;
+    let field = ExtraField {
+        id: retained.retained_role.new_field_id(),
+        field_type: if retained.field_type == "url" { ExtraFieldType::Url } else { ExtraFieldType::Password },
+        label: std::mem::take(&mut retained.label),
+        value: std::mem::take(&mut retained.value),
+        region: String::new(),
+        postal: String::new(),
+    };
+    Some(FieldSection { id: Uuid::new_v4().to_string(), name: String::new(), fields: vec![field] })
+}
+
+/// The item is no longer the version that the user has seen.
+pub(crate) const ITEM_CHANGED: &str = "item_changed";
+
+/// Finds an item, or fails with [`ITEM_CHANGED`] if it is not the version in `seen` any more.
+/// Another head counts as well, because most of these changes merge all of them.
+fn find_version<'a>(
+    items: impl IntoIterator<Item = &'a LoginItem>, id: &str, seen: Option<&LoginItem>,
+) -> Result<Option<LoginItem>, String> {
+    let item = items.into_iter().find(|item| item.id == id);
+    let version = |item: &LoginItem| (item.revision_id_base64.clone(), item.head_revision_ids.clone());
+    if seen.is_some() && item.map(version) != seen.map(version) {
+        return Err(ITEM_CHANGED.to_string());
+    }
+    Ok(item.cloned())
+}
+
 fn merge_parents_for_item(item: &LoginItem) -> RecordParents {
     let heads = &item.head_revision_ids;
     // Always keep the item's own chosen revision as parent #0 so 3+ head merges never omit
@@ -6758,7 +6814,7 @@ fn has_overlapping_login_username_locked(
             && !a.is_archived
             && a.vault_id == vault_id
             && Some(a.id.as_str()) != exclude_item_id
-            && a.username == username
+            && a.username.trim() == username
             && domains_overlap_bidirectional(&a.domains, domains)
     })
 }

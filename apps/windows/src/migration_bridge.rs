@@ -1033,7 +1033,7 @@ fn core_item(li: &LoginItem, conflicted: &BTreeSet<&str>) -> merge::LoginItem {
         sections: core_sections(&li.sections),
         passkeys: li.passkeys.iter().map(core_passkey).collect(),
         revision: li.revision_id_base64.clone(),
-        in_conflict: conflicted.contains(li.id.as_str()) || li.head_revision_ids.len() > 1,
+        in_conflict: conflicted.contains(li.id.as_str()),
     }
 }
 

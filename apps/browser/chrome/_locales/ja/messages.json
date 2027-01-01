@@ -836,11 +836,53 @@
   "cli_authWindowTitle": {
     "message": "認証後の再確認省略ウィンドウ"
   },
+  "cli_changeCleared": {
+    "message": "削除"
+  },
+  "cli_changeSecret": {
+    "message": "新しい値（ここには表示しません）"
+  },
   "cli_enableTitle": {
     "message": "CLI（kfold）連携を有効にする"
   },
   "cli_errAuthFailed": {
     "message": "生体認証またはシステム認証に失敗しました"
+  },
+  "cli_field_databaseName": {
+    "message": "データベース名"
+  },
+  "cli_field_dbEngine": {
+    "message": "DB エンジン"
+  },
+  "cli_field_domains": {
+    "message": "Webサイト"
+  },
+  "cli_field_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "cli_field_envPrefix": {
+    "message": "環境変数プレフィックス"
+  },
+  "cli_field_host": {
+    "message": "ホスト"
+  },
+  "cli_field_notes": {
+    "message": "メモ"
+  },
+  "cli_field_password": {
+    "message": "パスワード"
+  },
+  "cli_field_port": {
+    "message": "ポート"
+  },
+  "cli_field_provider": {
+    "message": "プロバイダー"
+  },
+  "cli_field_title": {
+    "message": "名前"
+  },
+  "cli_field_username": {
+    "message": "ユーザー名"
   },
   "cli_fieldCaps": {
     "message": "許可された操作"
@@ -920,6 +962,15 @@
   "cli_noActiveSessions": {
     "message": "アクティブな CLI / Agent セッションはありません。"
   },
+  "cli_promptArchiveTitle": {
+    "message": "CLI が項目のアーカイブを要求しています"
+  },
+  "cli_promptDeleteTitle": {
+    "message": "CLI が項目の削除を要求しています"
+  },
+  "cli_promptEditTitle": {
+    "message": "CLI が項目の変更を要求しています"
+  },
   "cli_promptInjectTitle": {
     "message": "CLI がテンプレート展開を要求しています"
   },
@@ -928,6 +979,9 @@
   },
   "cli_promptReadTitle": {
     "message": "CLI が平文シークレットの読み取りを要求しています"
+  },
+  "cli_promptRestoreTitle": {
+    "message": "CLI が項目の復元を要求しています"
   },
   "cli_promptRunTitle": {
     "message": "CLI がシークレット注入実行を要求しています"

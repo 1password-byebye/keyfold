@@ -89,6 +89,10 @@ import Testing
     #expect(try RustCryptoCore.graphHeads(scope + child) == Data([1]) + a)
     #expect(try RustCryptoCore.graphHeads(scope + child + root) == Data([0]) + b)
     #expect(throws: (any Error).self) { try RustCryptoCore.graphHeads(scope + root + root) }
+    #expect(try RustCryptoCore.conflictChoices(Data([0, 2, 1])) == Data([1, 0, 1]))
+    #expect(try RustCryptoCore.conflictChoices(Data([0, 2])) == Data([0, 0]))
+    #expect(try RustCryptoCore.conflictChoices(Data()).isEmpty)
+    #expect(throws: (any Error).self) { try RustCryptoCore.conflictChoices(Data([0, 3])) }
     let history = try RustCryptoCore.wrapHistory(Data(), current: a, next: b)
     #expect(try RustCryptoCore.wrapHistory(history, current: b).count == 66)
     #expect(try RustCryptoCore.wrapHistory(history, current: a).isEmpty)

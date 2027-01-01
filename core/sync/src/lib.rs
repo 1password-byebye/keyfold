@@ -214,6 +214,28 @@ pub fn head_order(left: (i64, &[u8; 32]), right: (i64, &[u8; 32])) -> std::cmp::
     right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1))
 }
 
+/// What a head of an item still holds, read from its decrypted record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeadContent {
+    /// The item, active or archived.
+    Live,
+    /// The item in Recently Deleted, from where it can be restored.
+    Deleted,
+    /// Nothing but the mark that the item was deleted for good.
+    Purged,
+}
+
+/// Marks the heads of an item that the user has to choose from. Without a conflict none is marked.
+///
+/// A purged head is no choice, because choosing it would empty the item. It is no rival either:
+/// a single head left with content stays as it is.
+pub fn conflict_choices(heads: &[HeadContent]) -> Vec<bool> {
+    let has_content = |head: &HeadContent| *head != HeadContent::Purged;
+    let versions = heads.iter().filter(|head| has_content(head)).count();
+    let conflict = versions > 1 && heads.contains(&HeadContent::Live);
+    heads.iter().map(|head| conflict && has_content(head)).collect()
+}
+
 /// Allow a full locked-space inventory (50k IDs at 100 per hub page), still
 /// bounding a peer that emits very small pages or many duplicate IDs.
 pub const MAX_INVENTORY_PAGES: usize = 512;
@@ -231,5 +253,26 @@ mod display_tests {
         assert!(head_order((1, &a), (2, &b)).is_gt());
         assert!(head_order((2, &a), (2, &a)).is_eq());
         assert!(MAX_INVENTORY_IDS.div_ceil(100) <= MAX_INVENTORY_PAGES);
+    }
+
+    #[test]
+    fn only_versions_with_content_are_offered_and_only_against_each_other() {
+        use HeadContent::*;
+        for (heads, choices) in [
+            (vec![Live, Live], vec![true, true]),
+            (vec![Deleted, Live], vec![true, true]),
+            (vec![Live, Purged, Live], vec![true, false, true]),
+            (vec![Purged, Deleted, Purged, Live], vec![false, true, false, true]),
+            // One version is left, or the whole item was deleted: nothing to ask.
+            (vec![Live], vec![false]),
+            (vec![Live, Purged], vec![false; 2]),
+            (vec![Purged, Purged, Live], vec![false; 3]),
+            (vec![Deleted, Deleted], vec![false; 2]),
+            (vec![Deleted, Purged, Deleted], vec![false; 3]),
+            (vec![Purged, Purged], vec![false; 2]),
+            (vec![], vec![]),
+        ] {
+            assert_eq!(conflict_choices(&heads), choices, "{heads:?}");
+        }
     }
 }

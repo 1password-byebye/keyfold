@@ -836,11 +836,53 @@
   "cli_authWindowTitle": {
     "message": "Окно кэширования авторизации"
   },
+  "cli_changeCleared": {
+    "message": "Удаляется"
+  },
+  "cli_changeSecret": {
+    "message": "Новое значение, здесь не показано"
+  },
   "cli_enableTitle": {
     "message": "Включить интеграцию CLI (kfold)"
   },
   "cli_errAuthFailed": {
     "message": "Ошибка биометрической или системной проверки"
+  },
+  "cli_field_databaseName": {
+    "message": "Имя базы данных"
+  },
+  "cli_field_dbEngine": {
+    "message": "СУБД"
+  },
+  "cli_field_domains": {
+    "message": "Сайты"
+  },
+  "cli_field_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "cli_field_envPrefix": {
+    "message": "Префикс переменных среды"
+  },
+  "cli_field_host": {
+    "message": "Хост"
+  },
+  "cli_field_notes": {
+    "message": "Заметки"
+  },
+  "cli_field_password": {
+    "message": "Пароль"
+  },
+  "cli_field_port": {
+    "message": "Порт"
+  },
+  "cli_field_provider": {
+    "message": "Провайдер"
+  },
+  "cli_field_title": {
+    "message": "Название"
+  },
+  "cli_field_username": {
+    "message": "Имя пользователя"
   },
   "cli_fieldCaps": {
     "message": "Права"
@@ -920,6 +962,15 @@
   "cli_noActiveSessions": {
     "message": "Нет активных сессий CLI или Agent."
   },
+  "cli_promptArchiveTitle": {
+    "message": "CLI запрашивает перенос записи в архив"
+  },
+  "cli_promptDeleteTitle": {
+    "message": "CLI запрашивает удаление записи"
+  },
+  "cli_promptEditTitle": {
+    "message": "CLI запрашивает изменение записи"
+  },
   "cli_promptInjectTitle": {
     "message": "CLI запрашивает рендеринг шаблона с секретами"
   },
@@ -928,6 +979,9 @@
   },
   "cli_promptReadTitle": {
     "message": "CLI запрашивает чтение секрета в открытом виде"
+  },
+  "cli_promptRestoreTitle": {
+    "message": "CLI запрашивает восстановление записи"
   },
   "cli_promptRunTitle": {
     "message": "CLI запрашивает запуск команды с подстановкой секретов"

@@ -53,6 +53,11 @@ impl CliRpcError {
         }
     }
 
+    /// The running app is older than this `kfold` and does not know what it was asked for.
+    pub fn unsupported() -> Self {
+        Self::simple("unknown_op", friendly_error_hint("unknown_op"))
+    }
+
     pub fn code_only(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
@@ -366,6 +371,9 @@ impl CliClient {
                 .get_str("error")
                 .unwrap_or("rpc_failed")
                 .to_string();
+            if code == "unknown_op" {
+                return Err(CliRpcError::unsupported());
+            }
             let detail = decoded
                 .get_str("detail")
                 .map(String::from)
@@ -570,6 +578,9 @@ fn friendly_error_hint(code: &str) -> &'static str {
         "field_not_found" => "Specified field was not found on the item.",
         "ambiguous_reference" => "Reference matched multiple vaults or items; use a UUID or specify --vault.",
         "rate_limited" => "Secret access rate limit exceeded; try again shortly.",
+        "item_changed" => "The item changed while waiting for approval, so nothing was saved. Run the command again.",
+        "desktop_only" => "This change can only be made in the Keyfold app.",
+        "unknown_op" => "This version of the Keyfold app does not know the command. Update Keyfold and try again.",
         _ => "Keyfold host rejected the request.",
     }
 }

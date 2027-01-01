@@ -221,6 +221,17 @@ public enum RustCryptoCore {
         return takeDataAndFree(output)
     }
 
+    /// Which versions of an item the user has to choose from. One byte per version goes in
+    /// (see `keyfold_ffi.h`), and one comes out: 1 for a choice.
+    static func conflictChoices(_ versions: Data) throws -> Data {
+        var output = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let code = versions.withUnsafeBytes {
+            keyfold_conflict_choices($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &output)
+        }
+        try check(code)
+        return takeDataAndFree(output)
+    }
+
     static func wrapHistory(_ history: Data, current: Data, next: Data = Data()) throws -> Data {
         var result = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
         let code = history.withUnsafeBytes { h in

@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use keyfold_migration::item_edit::ItemField;
+
 use crate::inject::InjectOptions;
 use crate::run::RunOptions;
 use crate::transport::ConnectionConfig;
@@ -13,9 +15,17 @@ pub struct ParsedCli {
     pub command: CliCommand,
 }
 
+/// Fields named for an item. A secret one is only ever read from standard input.
+#[derive(Clone, Debug, Default)]
+pub struct ItemFields {
+    pub set: Vec<(ItemField, String)>,
+    pub stdin: Option<ItemField>,
+}
+
 #[derive(Clone, Debug)]
 pub enum CliCommand {
-    Help,
+    /// The text to print.
+    Help(String),
     Version,
     Status,
     Lock,
@@ -24,6 +34,8 @@ pub enum CliCommand {
         vault: Option<String>,
         kind: Option<String>,
         query: Option<String>,
+        /// `archived` or `deleted` instead of the items in use.
+        state: Option<&'static str>,
     },
     ItemGet {
         item: String,
@@ -33,18 +45,19 @@ pub enum CliCommand {
     ItemCreate {
         vault: Option<String>,
         kind: String,
-        title: String,
-        domains: Vec<String>,
-        username: String,
-        password_stdin: bool,
-        notes_stdin: bool,
-        env_prefix: String,
-        provider: String,
-        endpoint: String,
-        host: String,
-        port: String,
-        db_engine: String,
-        database_name: String,
+        fields: ItemFields,
+    },
+    ItemEdit {
+        item: String,
+        vault: Option<String>,
+        fields: ItemFields,
+        clear: Vec<ItemField>,
+    },
+    /// Archives, deletes or restores an item, whichever the host request in `op` does.
+    ItemMove {
+        op: &'static str,
+        item: String,
+        vault: Option<String>,
     },
     Read {
         reference: String,
@@ -136,13 +149,15 @@ pub fn parse_args(raw_args: &[String]) -> Result<ParsedCli, String> {
         return Ok(ParsedCli {
             json,
             connection,
-            command: CliCommand::Help,
+            command: CliCommand::Help(help_text(&[])?),
         });
     };
 
     let rest = positional.get(1..).unwrap_or(&[]);
     let command = match first {
-        "-h" | "--help" | "help" => CliCommand::Help,
+        "-h" | "--help" | "help" => CliCommand::Help(help_text(rest)?),
+        // `run` looks for the option itself, because it can belong to the program that it starts.
+        _ if first != "run" && rest.iter().any(|a| is_help(a)) => CliCommand::Help(help_text(&positional)?),
         "-V" | "--version" | "version" => CliCommand::Version,
         "status" | "whoami" => CliCommand::Status,
         "lock" => CliCommand::Lock,
@@ -180,6 +195,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
             let mut vault = None;
             let mut kind = None;
             let mut query = None;
+            let mut state = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest.get(i).map(String::as_str).unwrap_or("") {
@@ -188,6 +204,13 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                         kind = Some(normalize_kind(&next_val(rest, &mut i, "--kind")?)?)
                     }
                     "--query" | "-q" => query = Some(next_val(rest, &mut i, "--query")?),
+                    flag @ ("--archived" | "--deleted") => {
+                        let wanted = if flag == "--archived" { "archived" } else { "deleted" };
+                        if state.replace(wanted).is_some_and(|other| other != wanted) {
+                            return Err("Cannot combine --archived and --deleted.".to_string());
+                        }
+                        i += 1;
+                    }
                     other if !other.starts_with('-') && query.is_none() => {
                         query = Some(other.to_string());
                         i += 1;
@@ -195,108 +218,152 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                     other => return Err(format!("Unknown flag for 'kfold item list': {other}")),
                 }
             }
-            Ok(CliCommand::ItemList { vault, kind, query })
+            Ok(CliCommand::ItemList { vault, kind, query, state })
         }
         "get" => {
-            let mut item = None;
-            let mut vault = None;
             let mut reveal = false;
-            let mut i = 0;
-            while i < rest.len() {
-                match rest.get(i).map(String::as_str).unwrap_or("") {
-                    "--vault" | "-v" => vault = Some(next_val(rest, &mut i, "--vault")?),
-                    "--reveal" => {
-                        reveal = true;
-                        i += 1;
-                    }
-                    other if !other.starts_with('-') && item.is_none() => {
-                        item = Some(other.to_string());
-                        i += 1;
-                    }
-                    other => return Err(format!("Unknown argument for 'kfold item get': {other}")),
+            let (item, vault) = parse_target("item get", rest, |args, i| {
+                let found = args.get(*i).is_some_and(|a| a == "--reveal");
+                if found {
+                    reveal = true;
+                    *i += 1;
                 }
-            }
-            let item = item.ok_or_else(|| "Usage: kfold item get <item> [--vault <vault>] [--reveal]".to_string())?;
-            Ok(CliCommand::ItemGet {
-                item,
-                vault,
-                reveal,
-            })
+                Ok(found)
+            })?;
+            Ok(CliCommand::ItemGet { item, vault, reveal })
         }
         "create" => {
             let mut vault = None;
             let mut kind = "apiCredential".to_string();
-            let mut title = String::new();
-            let mut domains: Vec<String> = Vec::new();
-            let mut username = String::new();
-            let mut password_stdin = false;
-            let mut notes_stdin = false;
-            let mut env_prefix = String::new();
-            let mut provider = String::new();
-            let mut endpoint = String::new();
-            let mut host = String::new();
-            let mut port = String::new();
-            let mut db_engine = String::new();
-            let mut database_name = String::new();
+            let mut fields = ItemFields::default();
             let mut i = 0;
             while i < rest.len() {
+                if fields.take(rest, &mut i)? {
+                    continue;
+                }
                 match rest.get(i).map(String::as_str).unwrap_or("") {
                     "--vault" | "-v" => vault = Some(next_val(rest, &mut i, "--vault")?),
                     "--kind" | "--category" | "-k" => {
                         kind = normalize_kind(&next_val(rest, &mut i, "--kind")?)?;
                     }
-                    "--title" => title = next_val(rest, &mut i, "--title")?,
-                    "--domain" => domains.push(next_val(rest, &mut i, "--domain")?),
-                    "--username" => username = next_val(rest, &mut i, "--username")?,
-                    "--password" => {
-                        return Err(
-                            "Refusing plaintext --password CLI flag (leaks into ps/history). Pipe secret via stdin with --password-stdin."
-                                .to_string(),
-                        );
-                    }
-                    "--password-stdin" => {
-                        password_stdin = true;
-                        i += 1;
-                    }
-                    "--notes-stdin" => {
-                        notes_stdin = true;
-                        i += 1;
-                    }
-                    "--env-prefix" => env_prefix = next_val(rest, &mut i, "--env-prefix")?,
-                    "--provider" => provider = next_val(rest, &mut i, "--provider")?,
-                    "--api-endpoint" => endpoint = next_val(rest, &mut i, "--api-endpoint")?,
-                    "--host" => host = next_val(rest, &mut i, "--host")?,
-                    "--port" => port = next_val(rest, &mut i, "--port")?,
-                    "--db-engine" => db_engine = next_val(rest, &mut i, "--db-engine")?,
-                    "--database" => database_name = next_val(rest, &mut i, "--database")?,
                     other => return Err(format!("Unknown flag for 'kfold item create': {other}")),
                 }
             }
-            if title.trim().is_empty() && domains.is_empty() {
-                return Err("Usage: kfold item create --title <title> [--domain <domain>...] [--kind api|login|server|db|note] [--password-stdin]".to_string());
+            let named = |(field, value): &(ItemField, String)| match field {
+                ItemField::Title => !value.trim().is_empty(),
+                field => *field == ItemField::Domains,
+            };
+            if !fields.set.iter().any(named) {
+                return Err(usage("item create"));
             }
-            if password_stdin && notes_stdin {
+            // The app would keep a field that does not belong to the kind out of sight.
+            for field in fields.names() {
+                field.check_kind(&kind).map_err(|e| e.detail)?;
+            }
+            for (field, value) in &fields.set {
+                field.check_address(value).map_err(|e| e.detail)?;
+            }
+            Ok(CliCommand::ItemCreate { vault, kind, fields })
+        }
+        "edit" => {
+            let mut fields = ItemFields::default();
+            let mut clear = Vec::new();
+            let (item, vault) = parse_target("item edit", rest, |args, i| {
+                if args.get(*i).is_none_or(|a| a != "--clear") {
+                    return fields.take(args, i);
+                }
+                for name in next_val(args, i, "--clear")?.split(',').map(str::trim) {
+                    clear.push(ItemField::from_option(name).filter(|f| f.is_optional()).ok_or_else(|| {
+                        let known = ItemField::ALL.into_iter().filter(|f| f.is_optional()).map(ItemField::option);
+                        format!("Cannot clear '{name}'. --clear takes: {}", known.collect::<Vec<_>>().join(", "))
+                    })?);
+                }
+                Ok(true)
+            })?;
+            if let Some((field, _)) = fields.set.iter().find(|(_, value)| value.trim().is_empty()) {
+                let name = field.option();
+                let remove = if field.is_optional() { format!(" To remove it, use --clear {name}.") } else { String::new() };
+                return Err(format!("--{name} is empty.{remove}"));
+            }
+            if let Some(field) = fields.names().find(|f| clear.contains(f)) {
+                return Err(format!("'{}' is both set and cleared.", field.option()));
+            }
+            if fields.names().next().is_none() && clear.is_empty() {
+                return Err(usage("item edit"));
+            }
+            Ok(CliCommand::ItemEdit { item, vault, fields, clear })
+        }
+        "archive" | "delete" | "rm" | "restore" => {
+            let (name, op) = match sub {
+                "archive" => ("item archive", "archive_item"),
+                "restore" => ("item restore", "restore_item"),
+                _ => ("item delete", "delete_item"),
+            };
+            let (item, vault) = parse_target(name, rest, |_, _| Ok(false))?;
+            Ok(CliCommand::ItemMove { op, item, vault })
+        }
+        _ => Err("Usage: kfold item <list|get|create|edit|archive|delete|restore> ...".to_string()),
+    }
+}
+
+impl ItemFields {
+    pub fn names(&self) -> impl Iterator<Item = ItemField> {
+        self.set.iter().map(|(field, _)| *field).chain(self.stdin)
+    }
+
+    /// Takes the option at `i` if it names a field.
+    fn take(&mut self, args: &[String], i: &mut usize) -> Result<bool, String> {
+        let flag = args.get(*i).map(String::as_str).unwrap_or("");
+        let name = flag.strip_prefix("--").unwrap_or("");
+        if let Some(field) = name.strip_suffix("-stdin").and_then(ItemField::from_option)
+            && field.is_secret()
+        {
+            if self.stdin.replace(field).is_some_and(|other| other != field) {
                 return Err("Cannot combine --password-stdin and --notes-stdin.".to_string());
             }
-            Ok(CliCommand::ItemCreate {
-                vault,
-                kind,
-                title,
-                domains,
-                username,
-                password_stdin,
-                notes_stdin,
-                env_prefix,
-                provider,
-                endpoint,
-                host,
-                port,
-                db_engine,
-                database_name,
-            })
+            *i += 1;
+            return Ok(true);
         }
-        _ => Err("Usage: kfold item <list|get|create> ...".to_string()),
+        let Some(field) = ItemField::from_option(name) else {
+            return Ok(false);
+        };
+        if field.is_secret() {
+            return Err(format!(
+                "Refusing plaintext {flag} CLI flag (leaks into ps/history). Pipe secret via stdin with {flag}-stdin."
+            ));
+        }
+        let value = next_val(args, i, flag)?;
+        if field != ItemField::Domains {
+            self.set.retain(|(other, _)| *other != field);
+        }
+        self.set.push((field, value));
+        Ok(true)
     }
+}
+
+/// Reads `<item> [--vault V]`. `take` sees every argument first and says whether it took it.
+fn parse_target(
+    command: &str,
+    args: &[String],
+    mut take: impl FnMut(&[String], &mut usize) -> Result<bool, String>,
+) -> Result<(String, Option<String>), String> {
+    let mut item = None;
+    let mut vault = None;
+    let mut i = 0;
+    while i < args.len() {
+        if take(args, &mut i)? {
+            continue;
+        }
+        match args.get(i).map(String::as_str).unwrap_or("") {
+            "--vault" | "-v" => vault = Some(next_val(args, &mut i, "--vault")?),
+            other if !other.starts_with('-') && item.is_none() => {
+                item = Some(other.to_string());
+                i += 1;
+            }
+            other => return Err(format!("Unknown argument for 'kfold {command}': {other}")),
+        }
+    }
+    Ok((item.ok_or_else(|| usage(command))?, vault))
 }
 
 fn parse_read(args: &[String]) -> Result<CliCommand, String> {
@@ -312,20 +379,7 @@ fn parse_read(args: &[String]) -> Result<CliCommand, String> {
 }
 
 fn parse_totp(args: &[String]) -> Result<CliCommand, String> {
-    let mut item = None;
-    let mut vault = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args.get(i).map(String::as_str).unwrap_or("") {
-            "--vault" | "-v" => vault = Some(next_val(args, &mut i, "--vault")?),
-            other if !other.starts_with('-') && item.is_none() => {
-                item = Some(other.to_string());
-                i += 1;
-            }
-            other => return Err(format!("Unknown argument for 'kfold totp': {other}")),
-        }
-    }
-    let item = item.ok_or_else(|| "Usage: kfold totp <item> [--vault <vault>]".to_string())?;
+    let (item, vault) = parse_target("totp", args, |_, _| Ok(false))?;
     Ok(CliCommand::Totp { item, vault })
 }
 
@@ -360,6 +414,7 @@ fn parse_run(args: &[String]) -> Result<CliCommand, String> {
                 pass_session = true;
                 i += 1;
             }
+            other if is_help(other) => return Ok(CliCommand::Help(help_text(&["run".to_string()])?)),
             other if !other.starts_with('-') => {
                 break;
             }
@@ -367,7 +422,7 @@ fn parse_run(args: &[String]) -> Result<CliCommand, String> {
         }
     }
     let Some(program) = args.get(i).cloned() else {
-        return Err("Usage: kfold run [--env-file .env.kfold] [--item Vault/Item] -- <command> [args...]".to_string());
+        return Err(usage("run"));
     };
     let cmd_args = args.get(i + 1..).unwrap_or(&[]).to_vec();
     Ok(CliCommand::Run(RunOptions {
@@ -464,7 +519,7 @@ fn parse_auth(args: &[String]) -> Result<CliCommand, String> {
     }
 
     if allow.is_empty() {
-        return Err("--allow must include at least one capability (list, run, read, inject, totp)".to_string());
+        return Err("--allow must include at least one capability (list, run, read, inject, totp, write)".to_string());
     }
 
     Ok(CliCommand::AuthCreate {
@@ -593,52 +648,253 @@ fn clamp_ttl(secs: u64) -> Result<u64, String> {
 }
 
 fn next_val(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
-    let Some(val) = args.get(*idx + 1) else {
+    // The next option is not a value: `--username --password-stdin` leaves the user name out.
+    let Some(val) = args.get(*idx + 1).filter(|v| !v.starts_with("--")) else {
         return Err(format!("Missing value for {flag}"));
     };
     *idx += 2;
     Ok(val.clone())
 }
 
-pub fn help_text() -> &'static str {
-    r#"Keyfold CLI (kfold) — Agent-safe local host client over KFCLI1 encrypted IPC
+struct Topic {
+    command: &'static str,
+    args: &'static str,
+    about: &'static str,
+    /// Only `kfold <command> --help` shows these.
+    details: &'static [&'static str],
+}
+
+const FIELD_OPTIONS: &str = "FIELDS:
+  --title T                Name of the item
+  --domain D               Website, repeat the option for several (login, api)
+  --username U             User name or access key ID (login, api, server, db)
+  --password-stdin         Password or secret key (login, api, server, db)
+  --notes-stdin            Notes, or the text of a secure note
+  --env-prefix P           Prefix of the variables that 'kfold run --item' sets (api)
+  --provider P             Service the key belongs to (api)
+  --api-endpoint E         Address or region of the API (api)
+  --host H                 Host name or IP address, optionally with a port (server, db)
+  --port N                 Port (server, db)
+  --db-engine E            Such as PostgreSQL or MySQL (db)
+  --database D             Database name (db)
+";
+
+const STDIN_ONLY: &str = "
+One password or note is read from standard input, never from the command line:
+other programs and the shell history can see what is typed there.
+";
+
+const TOPICS: &[Topic] = &[
+    Topic {
+        command: "status",
+        args: "",
+        about: "Show desktop host, unlock state, identity, and allowed vaults",
+        details: &[],
+    },
+    Topic {
+        command: "vault list",
+        args: "",
+        about: "List vaults accessible to CLI",
+        details: &[],
+    },
+    Topic {
+        command: "item list",
+        args: "[--vault V] [--kind K] [--query Q] [--archived | --deleted]",
+        about: "List items (metadata only, never exposes secrets)",
+        details: &["  --vault V                Only this vault, by name or ID
+  --kind K                 Only this kind: login, api, server, db or note
+  --query Q                Only items whose name, website, user name or address contains Q
+  --archived               Archived items instead of the ones in use
+  --deleted                Recently deleted items and the days left to restore them
+"],
+    },
+    Topic {
+        command: "item get",
+        args: "<item> [--vault V] [--reveal]",
+        about: "Show item fields & kfold:// references (secrets and notes redacted unless --reveal)",
+        details: &[],
+    },
+    Topic {
+        command: "item create",
+        args: "--title T [--vault V] [--kind api|login|server|db|note] [FIELDS]",
+        about: "Create a new encrypted item via host approval",
+        details: &[FIELD_OPTIONS, STDIN_ONLY],
+    },
+    Topic {
+        command: "item edit",
+        args: "<item> [--vault V] [FIELDS] [--clear FIELD,...]",
+        about: "Change the named fields of an item after host approval, keep all others",
+        details: &[
+            FIELD_OPTIONS,
+            "  --clear FIELD,...        Empty these fields, named as above: --clear notes,port
+
+The websites given replace all websites of the item.
+",
+            STDIN_ONLY,
+        ],
+    },
+    Topic {
+        command: "item archive",
+        args: "<item> [--vault V]",
+        about: "Hide an item from lists and autofill after host approval",
+        details: &[],
+    },
+    Topic {
+        command: "item delete",
+        args: "<item> [--vault V]",
+        about: "Move an item to Recently Deleted after host approval",
+        details: &["The item can be restored for 30 days. Deleting it for good is only possible in
+the Keyfold app.
+"],
+    },
+    Topic {
+        command: "item restore",
+        args: "<item> [--vault V]",
+        about: "Bring back an archived or recently deleted item after host approval",
+        details: &[],
+    },
+    Topic {
+        command: "read",
+        args: "kfold://<vault>/<item>/[section/]<field>",
+        about: "Read a single secret field (subject to host approval)",
+        details: &[],
+    },
+    Topic {
+        command: "totp",
+        args: "<item> [--vault V]",
+        about: "Compute live 6-digit TOTP code without exposing seed",
+        details: &[],
+    },
+    Topic {
+        command: "run",
+        args: "[--env-file F]... [--item V/I]... [--no-masking] -- <cmd> [args...]",
+        about: "Inject kfold:// secrets into child env with live stdout/stderr masking",
+        details: &["  --env-file F             Read NAME=kfold://... lines from a file
+  --item V/I               Set the variables of an item, such as DATABASE_URL
+  --vault V                Vault for items named without one
+  --no-masking             Leave secrets readable in the output of the command
+  --pass-session           Hand KEYFOLD_SESSION on to the command
+"],
+    },
+    Topic {
+        command: "inject",
+        args: "[-i FILE] [-o FILE] [-f]",
+        about: "Render {{ kfold://... }} template (output file written 0600)",
+        details: &[],
+    },
+    Topic {
+        command: "auth",
+        args: "[--name N] [--vault V] [--item I] [--allow list,run] [--allow-cmd CMD] [--ttl 30m]",
+        about: "Mint a scoped in-memory Agent lease (use: eval $(kfold auth ...))",
+        details: &["  --allow A,...            What the lease may do: list, run, read, inject, totp, write.
+                           Every change still needs approval in the Keyfold app.
+  --allow-cmd CMD,...      The only programs that 'kfold run' may start
+  --ttl T                  Lifetime from 1m to 24h
+  --raw                    Print the token instead of an export line
+"],
+    },
+    Topic {
+        command: "session list",
+        args: "",
+        about: "List active Agent leases",
+        details: &[],
+    },
+    Topic {
+        command: "session revoke",
+        args: "<ID | --all>",
+        about: "Revoke active Agent leases",
+        details: &[],
+    },
+    Topic {
+        command: "password generate",
+        args: "[--length N] [--no-symbols] [--passphrase] [--words N]",
+        about: "Generate a strong password or passphrase",
+        details: &[],
+    },
+    Topic {
+        command: "lock",
+        args: "",
+        about: "Immediately lock Keyfold desktop vault and wipe active sessions",
+        details: &[],
+    },
+];
+
+const GLOBAL_OPTIONS: &str = "GLOBAL OPTIONS:
+  --json / --format json   Emit machine-readable JSON output (recommended for agents)
+  --session <token>        Use a scoped Agent lease token (or set KEYFOLD_SESSION)
+  --endpoint <path>        Override local IPC socket / named pipe (or set KEYFOLD_CLI_IPC)
+  --app <path>             Override Keyfold.app path on macOS (or set KEYFOLD_APP)
+  -q, --quiet              Suppress waiting-for-approval status line on stderr
+  -h, --help               Show this help, or the help of a command that comes before it
+  -V, --version            Show CLI version
+";
+
+impl Topic {
+    fn synopsis(&self) -> String {
+        format!("kfold {} {}", self.command, self.args).trim_end().to_string()
+    }
+}
+
+fn is_help(arg: &str) -> bool {
+    matches!(arg, "-h" | "--help")
+}
+
+fn usage(command: &str) -> String {
+    let synopsis = TOPICS.iter().find(|t| t.command == command).map(Topic::synopsis).unwrap_or_default();
+    format!("Usage: {synopsis}\nRun 'kfold {command} --help' for details.")
+}
+
+/// Other ways to write a command.
+const ALIASES: &[(&str, &str)] = &[
+    ("whoami", "status"),
+    ("vault ls", "vault list"),
+    ("item ls", "item list"),
+    ("item rm", "item delete"),
+    ("session ls", "session list"),
+    ("session rm", "session revoke"),
+    ("session create", "auth"),
+    ("password gen", "password generate"),
+    // The help for all commands has these among the global options.
+    ("help", ""),
+    ("version", ""),
+];
+
+/// Whether `text` begins with the words of `start`.
+fn begins_with(text: &str, start: &str) -> bool {
+    start.is_empty() || text.strip_prefix(start).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// Help for the command at the start of `words`, or for all commands.
+pub fn help_text(words: &[String]) -> Result<String, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).take_while(|w| !w.starts_with('-')).collect();
+    let typed = words.join(" ");
+    let wanted = ALIASES.iter().find(|(alias, _)| begins_with(&typed, alias)).map_or(typed.as_str(), |(_, command)| command);
+    let topics: Vec<&Topic> =
+        TOPICS.iter().filter(|t| begins_with(t.command, wanted) || begins_with(wanted, t.command)).collect();
+    if let [topic] = topics.as_slice() {
+        let details = topic.details.concat();
+        let gap = if details.is_empty() { "" } else { "\n" };
+        return Ok(format!("{}\n\n  {}\n{gap}{details}", topic.about, topic.synopsis()));
+    }
+    if topics.is_empty() {
+        return Err(format!("Unknown command '{typed}'. Run 'kfold --help' for usage."));
+    }
+    let list: String = topics.iter().map(|t| format!("  {}\n      {}\n", t.synopsis(), t.about)).collect();
+    if !wanted.is_empty() {
+        return Ok(list);
+    }
+    Ok(format!(
+        "Keyfold CLI (kfold) \u{2014} Agent-safe local host client over KFCLI1 encrypted IPC
 
 USAGE:
   kfold [GLOBAL OPTIONS] <COMMAND> [ARGS...]
 
 COMMANDS:
-  status                       Show desktop host, unlock state, identity, and allowed vaults
-  vault list                   List vaults accessible to CLI
-  item list [--vault V] [--kind K] [--query Q]
-                               List items (metadata only, never exposes secrets)
-  item get <item> [--vault V] [--reveal]
-                               Show item fields & kfold:// references (secrets redacted unless --reveal)
-  item create --title T [--vault V] [--kind api|login|server|db|note] [--password-stdin]
-                               Create a new encrypted item via host approval
-  read kfold://<vault>/<item>/[section/]<field>
-                               Read a single secret field (subject to host approval)
-  totp <item> [--vault V]      Compute live 6-digit TOTP code without exposing seed
-  run [--env-file F]... [--item V/I]... [--no-masking] -- <cmd> [args...]
-                               Inject kfold:// secrets into child env with live stdout/stderr masking
-  inject [-i FILE] [-o FILE] [-f]
-                               Render {{ kfold://... }} template (output file written 0600)
-  auth [--name N] [--vault V] [--allow list,run] [--allow-cmd CMD] [--ttl 30m]
-                               Mint a scoped in-memory Agent lease (use: eval $(kfold auth ...))
-  session list | revoke <ID|--all>
-                               Inspect or revoke active Agent leases
-  password generate [--length N] [--no-symbols] [--passphrase] [--words N]
-                               Generate a strong password or passphrase
-  lock                         Immediately lock Keyfold desktop vault and wipe active sessions
+{list}
+Run 'kfold <command> --help' for the options of a command.
 
-GLOBAL OPTIONS:
-  --json / --format json       Emit machine-readable JSON output (recommended for agents)
-  --session <token>            Use a scoped Agent lease token (or set KEYFOLD_SESSION)
-  --endpoint <path>            Override local IPC socket / named pipe (or set KEYFOLD_CLI_IPC)
-  --app <path>                 Override Keyfold.app path on macOS (or set KEYFOLD_APP)
-  -q, --quiet                  Suppress waiting-for-approval status line on stderr
-  -h, --help                   Show this help message
-  -V, --version                Show CLI version
-"#
+{GLOBAL_OPTIONS}"
+    ))
 }
 
 #[cfg(test)]
@@ -681,6 +937,104 @@ mod tests {
             "leaked",
         ]));
         assert!(bad.is_err());
+    }
+
+    fn command(line: &str) -> Result<CliCommand, String> {
+        let args: Vec<String> = line.split(' ').map(String::from).collect();
+        parse_args(&args).map(|parsed| parsed.command)
+    }
+
+    fn help(line: &str) -> String {
+        match command(line) {
+            Ok(CliCommand::Help(text)) => text,
+            other => format!("no help: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_item_field_can_be_set_and_cleared_and_is_documented() {
+        for field in ItemField::ALL {
+            let name = field.option();
+            let option = if field.is_secret() { format!("--{name}-stdin") } else { format!("--{name} value") };
+            let edited = command(&format!("item edit X {option}"));
+            assert!(
+                matches!(&edited, Ok(CliCommand::ItemEdit { item, fields, clear, .. })
+                    if item == "X" && fields.names().eq([field]) && clear.is_empty()),
+                "{name}: {edited:?}"
+            );
+            let cleared = command(&format!("item edit X --clear {name}"));
+            let accepted = matches!(&cleared, Ok(CliCommand::ItemEdit { fields, clear, .. })
+                if fields.names().next().is_none() && *clear == [field]);
+            // Every kind that has a title or a host needs it.
+            assert_eq!(accepted, !matches!(field, ItemField::Title | ItemField::Host), "{name}: {cleared:?}");
+            let flag = option.split(' ').next().unwrap_or_default();
+            for page in ["item create --help", "item edit --help"] {
+                assert!(help(page).contains(&format!("  {flag} ")), "{page} lacks {flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn item_options_that_would_be_lost_or_leaked_are_refused() {
+        for line in [
+            "item edit", "item edit X", "item edit --title T", "item edit X Y --title T", "item edit X --title",
+            "item edit X --username --password-stdin", "item edit X --password hunter2", "item edit X --notes hunter2",
+            "item edit X --password-stdin --notes-stdin", "item edit X --clear", "item edit X --clear colour",
+            "item edit X --username u --clear username", "item edit X --kind login", "item delete", "item delete X Y",
+            "item archive X --title T", "item list --archived --deleted", "item create --username u",
+            "item create --title T --password hunter2", "item create --title T --kind login --host h",
+            "item create --title T --kind note --password-stdin",
+            "item create --title T --kind db --host postgresql://u:p@h", "item create --title T --api-endpoint https://u:p@h",
+        ] {
+            let error = command(line).err().unwrap_or_default();
+            assert!(!error.is_empty() && !error.contains("hunter2"), "{line}: {error}");
+        }
+        for (flag, hint) in [("--username", " To remove it, use --clear username."), ("--title", "")] {
+            let blank = parse_args(&vec_s(&["item", "edit", "X", flag, " "]));
+            assert_eq!(blank.err(), Some(format!("{flag} is empty.{hint}")));
+        }
+    }
+
+    #[test]
+    fn items_are_listed_by_state_and_moved_between_states() {
+        for (line, wanted) in [("item list", None), ("item ls --archived q", Some("archived")), ("item list --deleted", Some("deleted"))] {
+            assert!(matches!(command(line), Ok(CliCommand::ItemList { state, .. }) if state == wanted), "{line}");
+        }
+        for (line, wanted) in [
+            ("item archive X --vault V", "archive_item"),
+            ("item delete --vault V X", "delete_item"),
+            ("item rm X -v V", "delete_item"),
+            ("item restore X --vault V", "restore_item"),
+        ] {
+            assert!(
+                matches!(command(line), Ok(CliCommand::ItemMove { op, item, vault: Some(vault) })
+                    if op == wanted && item == "X" && vault == "V"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_command_and_alias_has_help() {
+        let all = help("--help");
+        for topic in TOPICS {
+            assert!(help(&format!("{} --help", topic.command)).contains(&topic.synopsis()), "{}", topic.command);
+            assert!(help(&format!("help {}", topic.command)).contains(topic.about), "{}", topic.command);
+            assert!(all.contains(&topic.synopsis()), "{}", topic.command);
+        }
+        for (alias, target) in ALIASES {
+            assert_eq!(help(&format!("{alias} -h")), help(&format!("{target} -h")), "{alias}");
+        }
+        assert_eq!(help("item edit GitHub --help"), help("item edit --help"));
+        assert!(help("item --help").contains("kfold item restore"));
+        for line in ["version --help", "help version", "help help", "help"] {
+            assert_eq!(help(line), all, "{line}");
+        }
+        assert!(command("help nothing").is_err());
+        // After its name, the program that `run` starts gets its own options.
+        for line in ["run pytest --help", "run -- pytest --help"] {
+            assert!(matches!(command(line), Ok(CliCommand::Run(run)) if run.args == ["--help"]), "{line}");
+        }
     }
 
     #[test]

@@ -45,6 +45,10 @@ public struct CLIApprovalPrompt: Identifiable, Sendable {
     public let summaryTitle: String
     public let targetVaults: [String]
     public let targetItems: [String]
+    /// The fields that an edit changes.
+    public let changes: [CLIFieldChange]
+    /// The Agent lease that the request came with.
+    public let agentName: String?
     public let commandPreview: String?
     public let clientCwd: String
     public let terminalHint: String
@@ -93,16 +97,23 @@ public final class MacCLIBridge: ObservableObject {
         var useCount: Int
     }
 
-    private struct ApprovalOutcome: Sendable {
-        let approved: Bool
+    private struct ApprovalGrant: Sendable {
         let grantWindow: Bool
         let windowSeconds: Int
         let allowPlainRead: Bool
     }
 
+    private enum ApprovalDecision: Sendable {
+        case approved(ApprovalGrant)
+        case denied
+        /// The command was interrupted, or the vault was locked.
+        case cancelled
+        case timedOut
+    }
+
     private struct ActiveApproval {
         let prompt: CLIApprovalPrompt
-        let continuation: CheckedContinuation<ApprovalOutcome, Never>
+        let continuation: CheckedContinuation<ApprovalDecision, Never>
         let timeoutTask: Task<Void, Never>
     }
 
@@ -163,7 +174,8 @@ public final class MacCLIBridge: ObservableObject {
     private var secretAccessTimestamps: [ContinuousClock.Instant] = []
     private var sleepCancellables: Set<AnyCancellable> = []
 
-    private static let approvalTimeoutSeconds = 60
+    /// Tests shorten it.
+    var approvalTimeoutSeconds = 60
     private static let denialCooldownSeconds = 15
     private static let maxSecretCallsPerMinute = 20
 
@@ -250,7 +262,7 @@ public final class MacCLIBridge: ObservableObject {
 
     public func invalidateAllOnLockOrSleep() {
         revokeAllSessions()
-        cancelCurrentApproval(approved: false)
+        decidePending(.cancelled)
     }
 
     public func revokeInteractiveGrant() {
@@ -287,14 +299,15 @@ public final class MacCLIBridge: ObservableObject {
     /// If the vault is currently locked and biometric quick-unlock is enabled, unlocks the vault in one step!
     /// Returns `nil` on success, or a localized error message on failure.
     public func approvePendingWithBiometry(
+        _ prompt: CLIApprovalPrompt,
         grantWindow: Bool,
         windowSeconds: Int? = nil,
         allowPlainRead: Bool = false
     ) async -> String? {
-        guard let active = activeApproval, let vault else {
-            return "No pending approval"
+        guard isPending(prompt), let vault else {
+            return kfTr("bridge.expired")
         }
-        let reason = biometryReason(for: active.prompt)
+        let reason = biometryReason(for: prompt)
         if !vault.isUnlocked {
             guard vault.biometricQuickUnlockEnabled else {
                 return kfTr(vault.quickMode == 0 ? "autofill.biometryNotEnabled" : "quick.expired")
@@ -309,25 +322,20 @@ public final class MacCLIBridge: ObservableObject {
                 return kfTr("cli.errAuthFailed")
             }
         }
-        completeCurrentApproval(ApprovalOutcome(
-            approved: true,
-            grantWindow: grantWindow && active.prompt.allowWindowOption,
-            windowSeconds: windowSeconds ?? active.prompt.defaultWindowSeconds,
-            allowPlainRead: allowPlainRead
-        ))
-        return nil
+        return approve(prompt, grantWindow: grantWindow, windowSeconds: windowSeconds, allowPlainRead: allowPlainRead)
     }
 
     /// Authenticates via Keyfold Master Password (in-host only; never touches terminal/CLI) and approves.
     /// Returns `nil` on success, or a localized error message on failure.
     public func approvePendingWithMasterPassword(
         _ masterPassword: String,
+        for prompt: CLIApprovalPrompt,
         grantWindow: Bool,
         windowSeconds: Int? = nil,
         allowPlainRead: Bool = false
     ) async -> String? {
-        guard let active = activeApproval, let vault else {
-            return "No pending approval"
+        guard isPending(prompt), let vault else {
+            return kfTr("bridge.expired")
         }
         guard !masterPassword.isEmpty else {
             return kfTr("auth.errWrongPw")
@@ -343,29 +351,37 @@ public final class MacCLIBridge: ObservableObject {
                 return kfTr("auth.errWrongPw")
             }
         }
-        completeCurrentApproval(ApprovalOutcome(
-            approved: true,
-            grantWindow: grantWindow && active.prompt.allowWindowOption,
-            windowSeconds: windowSeconds ?? active.prompt.defaultWindowSeconds,
-            allowPlainRead: allowPlainRead
-        ))
-        return nil
+        return approve(prompt, grantWindow: grantWindow, windowSeconds: windowSeconds, allowPlainRead: allowPlainRead)
     }
 
     /// Direct approval helper for unit/integration tests after verifying authorization state.
     func approvePendingForTesting(grantWindow: Bool = true, windowSeconds: Int? = nil, allowPlainRead: Bool = false) {
-        guard let active = activeApproval else { return }
-        completeCurrentApproval(ApprovalOutcome(
-            approved: true,
-            grantWindow: grantWindow && active.prompt.allowWindowOption,
-            windowSeconds: windowSeconds ?? active.prompt.defaultWindowSeconds,
-            allowPlainRead: allowPlainRead
-        ))
+        guard let prompt = pendingApproval else { return }
+        _ = approve(prompt, grantWindow: grantWindow, windowSeconds: windowSeconds, allowPlainRead: allowPlainRead)
     }
 
-    public func denyPending() {
+    public func denyPending(_ prompt: CLIApprovalPrompt) {
+        guard isPending(prompt) else { return }
         denialCooldownUntil = .now.advanced(by: .seconds(Self.denialCooldownSeconds))
-        cancelCurrentApproval(approved: false)
+        decidePending(.denied)
+    }
+
+    private func isPending(_ prompt: CLIApprovalPrompt) -> Bool {
+        activeApproval?.prompt.id == prompt.id
+    }
+
+    /// Approves the request that the user was shown and no other. While the user verifies, that
+    /// one can be withdrawn and a different one can take its place.
+    private func approve(
+        _ prompt: CLIApprovalPrompt, grantWindow: Bool, windowSeconds: Int?, allowPlainRead: Bool
+    ) -> String? {
+        guard isPending(prompt) else { return kfTr("bridge.expired") }
+        decidePending(.approved(ApprovalGrant(
+            grantWindow: grantWindow && prompt.allowWindowOption,
+            windowSeconds: windowSeconds ?? prompt.defaultWindowSeconds,
+            allowPlainRead: allowPlainRead
+        )))
+        return nil
     }
 
     func disconnect(_ connectionID: UUID) {
@@ -374,24 +390,15 @@ public final class MacCLIBridge: ObservableObject {
 
     func cancelPending(for connectionID: UUID) {
         guard activeApproval?.prompt.connectionID == connectionID else { return }
-        cancelCurrentApproval(approved: false)
+        decidePending(.cancelled)
     }
 
-    private func completeCurrentApproval(_ outcome: ApprovalOutcome) {
+    private func decidePending(_ decision: ApprovalDecision) {
         guard let active = activeApproval else { return }
         activeApproval = nil
         pendingApproval = nil
         active.timeoutTask.cancel()
-        active.continuation.resume(returning: outcome)
-    }
-
-    private func cancelCurrentApproval(approved: Bool) {
-        completeCurrentApproval(ApprovalOutcome(
-            approved: approved,
-            grantWindow: false,
-            windowSeconds: 0,
-            allowPlainRead: false
-        ))
+        active.continuation.resume(returning: decision)
     }
 
     private func evaluateLocalBiometry(reason: String) async -> Bool {
@@ -407,10 +414,8 @@ public final class MacCLIBridge: ObservableObject {
     }
 
     private func biometryReason(for prompt: CLIApprovalPrompt) -> String {
-        if let cmd = prompt.commandPreview, !cmd.isEmpty {
-            return "\(prompt.summaryTitle) (\(cmd))"
-        }
-        return prompt.summaryTitle
+        let subject = prompt.tier == .l3Write ? prompt.targetItems.first : prompt.commandPreview
+        return subject.map { "\(prompt.summaryTitle) (\($0))" } ?? prompt.summaryTitle
     }
 
     // MARK: - Core RPC Dispatch
@@ -418,6 +423,7 @@ public final class MacCLIBridge: ObservableObject {
     func handleDecryptedRequest(
         _ plainData: Data,
         connectionID: UUID,
+        isConnected: @escaping @Sendable () -> Bool = { true },
         notifyPending: @escaping @Sendable (Data) -> Void
     ) async -> Data {
         guard let request = (try? JSONSerialization.jsonObject(with: plainData)) as? BrowserJSON else {
@@ -432,6 +438,7 @@ public final class MacCLIBridge: ObservableObject {
                 reqID: reqID,
                 op: op,
                 connectionID: connectionID,
+                isConnected: isConnected,
                 notifyPending: notifyPending
             )
             return encodeJSON(["id": reqID, "ok": true, "data": data])
@@ -461,6 +468,7 @@ public final class MacCLIBridge: ObservableObject {
         reqID: String,
         op: String,
         connectionID: UUID,
+        isConnected: @escaping @Sendable () -> Bool,
         notifyPending: @escaping @Sendable (Data) -> Void
     ) async throws -> BrowserJSON {
         guard enabled else { throw CLIError.simple(.cliDisabled) }
@@ -573,14 +581,16 @@ public final class MacCLIBridge: ObservableObject {
         }
 
         // Determine sensitivity tier and required Agent capability.
-        let (tier, requiredCap) = classifyOperation(op: op, request: request)
+        guard let (tier, requiredCap) = classifyOperation(op: op, request: request) else {
+            throw CLIError.simple(.unknownOp, "Unknown CLI op '\(op)'")
+        }
 
         if let lease = activeLease {
             guard vault.isUnlocked else {
                 throw CLIError.simple(.vaultLocked, "Vault is locked; unlock Keyfold desktop app")
             }
             guard lease.capabilities.contains(requiredCap) else {
-                appendAudit(actor: actorLabel, op: op, target: request.string("item"), outcome: "scope_denied")
+                appendAudit(actor: actorLabel, op: op, target: namedItem(request), outcome: "scope_denied")
                 throw CLIError.simple(.scopeDenied, "Agent session does not allow '\(requiredCap)'")
             }
             if op == "resolve_refs", request.string("purpose") == "run", !lease.allowedCommands.isEmpty {
@@ -594,20 +604,44 @@ public final class MacCLIBridge: ObservableObject {
             }
             try enforceRateLimitIfSecret(tier: tier, actor: actorLabel, op: op)
             incrementLeaseUsage(id: lease.id)
-        } else {
-            // Interactive CLI path: check active auth window or prompt on-demand Touch ID / Master Password!
-            let needsPrompt = shouldPromptInteractive(tier: tier, op: op, vault: vault)
-            if needsPrompt {
-                try await requestHumanApproval(
-                    vault: vault,
-                    request: request,
-                    reqID: reqID,
-                    op: op,
-                    tier: tier,
-                    connectionID: connectionID,
-                    notifyPending: notifyPending
+        }
+
+        // The AutoFill extension writes to the vault in a process of its own.
+        vault.syncFromSharedStorageIfChanged()
+        // Does not depend on what is stored, so a refusal gives nothing away.
+        let newItem = op == "save_item" ? try RustMigrationCore.describeNewItem(request) : []
+        let change: Result<CLIPreparedChange, any Error>?
+        if ["update_item", "archive_item", "delete_item", "restore_item"].contains(op) {
+            guard vault.isUnlocked else {
+                throw CLIError.simple(
+                    .vaultLocked, "Unlock Keyfold and run the command again, so that it can show what will change."
                 )
             }
+            let scope = effectiveScope(lease: activeLease)
+            change = Result { try vault.cliPrepareChange(op: op, request: request, scope: scope) }
+        } else {
+            change = nil
+        }
+        // An answer that changes nothing still tells what the vault holds, just as a list does.
+        let asked: (tier: CLIOperationTier, cap: String, op: String)
+        switch change {
+        case .failure, .success(.unchanged): asked = (.l0Metadata, "list", "item_list")
+        case .success(.change), nil: asked = (tier, requiredCap, op)
+        }
+        // No lease and no authorization window covers a change. Anything else needs a lease or an
+        // open window that covers it, or Touch ID / Master Password now.
+        let covered = asked.tier != .l3Write && (activeLease.map { $0.capabilities.contains(asked.cap) }
+            ?? !shouldPromptInteractive(tier: asked.tier, op: asked.op, vault: vault))
+        if !covered {
+            let prompt = makePrompt(
+                vault: vault, request: request, op: asked.op, tier: asked.tier,
+                change: change, newItem: newItem, lease: activeLease, connectionID: connectionID
+            )
+            try await requestHumanApproval(
+                prompt, op: op, actor: actorLabel, reqID: reqID, isConnected: isConnected, notifyPending: notifyPending
+            )
+        }
+        if activeLease == nil {
             try enforceRateLimitIfSecret(tier: tier, actor: actorLabel, op: op)
             if interactiveGrant != nil {
                 interactiveGrant?.lastUsedAt = Date()
@@ -616,18 +650,58 @@ public final class MacCLIBridge: ObservableObject {
             }
         }
 
+        do {
+            return try carryOut(
+                vault: vault, op: op, request: request, change: change, sessionToken: sessionToken, actor: actorLabel
+            )
+        } catch {
+            if tier == .l3Write {
+                // The log also names a change that was asked for and not made.
+                var target = namedItem(request)
+                if case .success(.change(let shown)) = change { target = shown.item.title }
+                let code = (error as? CLIError)?.code ?? .saveFailed
+                appendAudit(actor: actorLabel, op: op, target: target, outcome: code.rawValue)
+            }
+            throw error
+        }
+    }
+
+    /// Does what was approved, as far as the lease reaches by now.
+    private func carryOut(
+        vault: VaultController,
+        op: String,
+        request: BrowserJSON,
+        change: Result<CLIPreparedChange, any Error>?,
+        sessionToken: String,
+        actor: String
+    ) throws -> BrowserJSON {
         guard vault.stayUnlocked(active: false) else {
             throw CLIError.simple(.vaultLocked)
         }
 
-        let scope = effectiveScope(lease: activeLease)
-        let data = try executeAuthorizedVaultOp(vault: vault, op: op, request: request, scope: scope, actor: actorLabel)
+        // A lease can end, and what it covers can change, while the prompt is open.
+        let lease = lookupLease(token: sessionToken)
+        guard sessionToken.isEmpty || lease != nil else { throw CLIError.simple(.sessionInvalid) }
+        let scope = effectiveScope(lease: lease)
+        let data: BrowserJSON
+        switch change {
+        case .success(.change(let shown)):
+            data = try applyChange(vault: vault, op: op, request: request, shown: shown, scope: scope, actor: actor)
+        case .success(.unchanged(let item)):
+            appendAudit(actor: actor, op: op, target: namedItem(request), outcome: "unchanged")
+            data = ["saved": false, "changed": [String](), "item": vault.cliItemSummaryJSON(item)]
+        case .failure(let error):
+            throw error
+        case nil:
+            data = try executeAuthorizedVaultOp(vault: vault, op: op, request: request, scope: scope, actor: actor)
+        }
         // An approved command or agent is at work, so its successful reads count as use.
         vault.stayUnlocked(active: true)
         return data
     }
 
-    private func classifyOperation(op: String, request: BrowserJSON) -> (CLIOperationTier, String) {
+    /// What an operation needs. `nil` for one that this version does not have.
+    private func classifyOperation(op: String, request: BrowserJSON) -> (CLIOperationTier, String)? {
         switch op {
         case "vault_list", "item_list":
             return (.l0Metadata, "list")
@@ -643,10 +717,10 @@ public final class MacCLIBridge: ObservableObject {
             return (.l2SecretRead, "totp")
         case "create_session":
             return (.l2SecretRead, "admin")
-        case "save_item":
+        case "save_item", "update_item", "archive_item", "delete_item", "restore_item":
             return (.l3Write, "write")
         default:
-            return (.l2SecretRead, "unknown")
+            return nil
         }
     }
 
@@ -666,13 +740,91 @@ public final class MacCLIBridge: ObservableObject {
         return false
     }
 
-    private func requestHumanApproval(
+    private func makePrompt(
         vault: VaultController,
         request: BrowserJSON,
-        reqID: String,
         op: String,
         tier: CLIOperationTier,
-        connectionID: UUID,
+        change: Result<CLIPreparedChange, any Error>?,
+        newItem: [CLIFieldChange],
+        lease: ScopedAgentLease?,
+        connectionID: UUID
+    ) -> CLIApprovalPrompt {
+        let ctx = request["clientContext"] as? BrowserJSON ?? [:]
+        let cwd = ctx.string("cwd")
+        let hint = ctx.string("terminalHint")
+        // No other request starts a command, so there the text could only mislead.
+        let runs = op == "resolve_refs" && request.string("purpose") == "run"
+        let cmdPreview = runs ? [request, ctx].map { $0.string("command") }.first { !$0.isEmpty } : nil
+
+        var (summaryTitle, targetVaults, targetItems) = describeApprovalTargets(
+            op: op, request: request, vault: vault, scope: effectiveScope(lease: lease)
+        )
+        var changes = newItem
+        if case .success(.change(let change)) = change {
+            targetVaults = vault.vault(for: change.item.vaultID).map { [$0.name] } ?? []
+            targetItems = [change.item.title]
+            let subtitle = change.item.subtitleText
+            if !subtitle.isEmpty, subtitle != change.item.title { targetItems.append(subtitle) }
+            changes = change.edit?.changes ?? []
+        }
+
+        // Another request can carry these too, where they mean nothing and only take up the prompt.
+        let session = op == "create_session" ? RequestedSession(request) : nil
+        // A window is for commands without a lease.
+        let allowWindow = lease == nil && session == nil && tier != .l3Write && authWindowSeconds > 0
+
+        return CLIApprovalPrompt(
+            id: UUID(),
+            connectionID: connectionID,
+            tier: tier,
+            operation: op,
+            summaryTitle: summaryTitle,
+            targetVaults: targetVaults,
+            targetItems: targetItems,
+            changes: changes,
+            agentName: lease?.name,
+            commandPreview: cmdPreview,
+            clientCwd: cwd,
+            terminalHint: hint.isEmpty ? "CLI" : hint,
+            isVaultLocked: !vault.isUnlocked,
+            canUseBiometry: vault.isUnlocked ? canEvaluateSystemBiometry() : vault.biometricQuickUnlockEnabled,
+            allowWindowOption: allowWindow,
+            defaultWindowSeconds: authWindowSeconds,
+            proposedSessionName: session?.name,
+            proposedCapabilities: session?.capabilities.sorted() ?? [],
+            proposedTTLSeconds: session?.ttlSeconds
+        )
+    }
+
+    /// The item that a request is about, as the caller names it. For the audit log.
+    private func namedItem(_ request: BrowserJSON) -> String {
+        [request.string("item"), request.string("title")].first { !$0.isEmpty } ?? "-"
+    }
+
+    /// What a request for an Agent lease comes to. The prompt shows exactly what is granted.
+    private struct RequestedSession {
+        let name: String
+        let capabilities: Set<String>
+        let ttlSeconds: Int
+
+        init(_ request: BrowserJSON) {
+            let typed = request.string("name").trimmingCharacters(in: .whitespacesAndNewlines)
+            name = typed.isEmpty ? "Agent Session" : typed
+            let asked = (request["allow"] as? [String] ?? ["list", "run"])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            capabilities = Set(asked).intersection(["list", "run", "read", "inject", "totp", "write"])
+            ttlSeconds = min(86_400, max(60, request["ttlSec"] as? Int ?? 1800))
+        }
+    }
+
+    /// Shows a request on the desktop and waits until the user approves it.
+    private func requestHumanApproval(
+        _ prompt: CLIApprovalPrompt,
+        op: String,
+        actor: String,
+        reqID: String,
+        isConnected: @escaping @Sendable () -> Bool,
         notifyPending: @escaping @Sendable (Data) -> Void
     ) async throws {
         if let until = denialCooldownUntil, until > .now {
@@ -681,45 +833,19 @@ public final class MacCLIBridge: ObservableObject {
         guard activeApproval == nil else {
             throw CLIError.simple(.approvalBusy)
         }
-
-        let ctx = request["clientContext"] as? BrowserJSON ?? [:]
-        let cwd = ctx.string("cwd")
-        let hint = ctx.string("terminalHint")
-        let cmdPreview = request.string("command").isEmpty ? ctx.string("command") : request.string("command")
-
-        let (summaryTitle, targetVaults, targetItems) = describeApprovalTargets(op: op, request: request, vault: vault)
-
-        let allowWindow = op != "create_session" && tier != .l3Write && authWindowSeconds > 0
-        let proposedCaps = (request["allow"] as? [String]) ?? []
-        let proposedTTL = request["ttlSec"] as? Int
-        let proposedName = op == "create_session" ? request.string("name") : nil
-
-        let prompt = CLIApprovalPrompt(
-            id: UUID(),
-            connectionID: connectionID,
-            tier: tier,
-            operation: op,
-            summaryTitle: summaryTitle,
-            targetVaults: targetVaults,
-            targetItems: targetItems,
-            commandPreview: cmdPreview.isEmpty ? nil : cmdPreview,
-            clientCwd: cwd,
-            terminalHint: hint.isEmpty ? "CLI" : hint,
-            isVaultLocked: !vault.isUnlocked,
-            canUseBiometry: vault.isUnlocked ? canEvaluateSystemBiometry() : vault.biometricQuickUnlockEnabled,
-            allowWindowOption: allowWindow,
-            defaultWindowSeconds: authWindowSeconds,
-            proposedSessionName: proposedName,
-            proposedCapabilities: proposedCaps,
-            proposedTTLSeconds: proposedTTL
-        )
+        let target = prompt.targetItems.isEmpty ? "-" : prompt.targetItems.joined(separator: ", ")
+        // Whoever ends later finds the prompt and takes it along.
+        guard isConnected() else {
+            appendAudit(actor: actor, op: op, target: target, outcome: "cancelled")
+            throw CLIError.simple(.approvalDenied)
+        }
 
         // Immediately emit encrypted two-phase `awaiting_approval` status frame to CLI.
         let pendingBytes = encodeJSON([
             "id": reqID,
             "pending": true,
             "state": "awaiting_approval",
-            "timeoutSec": Self.approvalTimeoutSeconds,
+            "timeoutSec": approvalTimeoutSeconds,
             "reason": prompt.canUseBiometry ? "biometric_or_password" : "master_password",
         ])
         notifyPending(pendingBytes)
@@ -727,24 +853,35 @@ public final class MacCLIBridge: ObservableObject {
         // Bring Keyfold Desktop to foreground so the user immediately sees the approval card.
         NSApp?.activate(ignoringOtherApps: true)
 
-        let outcome = await withCheckedContinuation { (cont: CheckedContinuation<ApprovalOutcome, Never>) in
+        let timeout = approvalTimeoutSeconds
+        let decision = await withCheckedContinuation { (cont: CheckedContinuation<ApprovalDecision, Never>) in
             let timeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(Self.approvalTimeoutSeconds))
-                guard let self, self.activeApproval?.prompt.id == prompt.id else { return }
-                self.cancelCurrentApproval(approved: false)
+                try? await Task.sleep(for: .seconds(timeout))
+                guard let self, self.isPending(prompt) else { return }
+                self.decidePending(.timedOut)
             }
             self.activeApproval = ActiveApproval(prompt: prompt, continuation: cont, timeoutTask: timeoutTask)
             self.pendingApproval = prompt
         }
 
-        guard outcome.approved else {
-            appendAudit(actor: "CLI", op: op, target: targetItems.joined(separator: ", "), outcome: "denied")
+        let grant: ApprovalGrant
+        switch decision {
+        case .approved(let given):
+            grant = given
+        case .denied:
+            appendAudit(actor: actor, op: op, target: target, outcome: "denied")
             throw CLIError.simple(.approvalDenied)
+        case .cancelled:
+            appendAudit(actor: actor, op: op, target: target, outcome: "cancelled")
+            throw CLIError.simple(.approvalDenied)
+        case .timedOut:
+            appendAudit(actor: actor, op: op, target: target, outcome: "timeout")
+            throw CLIError.simple(.approvalTimeout)
         }
 
-        if outcome.grantWindow && outcome.windowSeconds > 0 {
+        if grant.grantWindow && grant.windowSeconds > 0 {
             let now = Date()
-            let idle = TimeInterval(outcome.windowSeconds)
+            let idle = TimeInterval(grant.windowSeconds)
             let maxTTL = max(idle, 3600)
             interactiveGrant = InteractiveGrant(
                 id: "int_" + UUID().uuidString.prefix(8).lowercased(),
@@ -753,7 +890,7 @@ public final class MacCLIBridge: ObservableObject {
                 maxExpiresAt: now.addingTimeInterval(maxTTL),
                 idleTimeout: idle,
                 approvedVaultIDs: restrictVaults ? allowedVaultIDs : nil,
-                allowsPlainRead: outcome.allowPlainRead,
+                allowsPlainRead: grant.allowPlainRead,
                 useCount: 0
             )
             refreshSessionsSnapshot()
@@ -763,57 +900,120 @@ public final class MacCLIBridge: ObservableObject {
     private func describeApprovalTargets(
         op: String,
         request: BrowserJSON,
-        vault: VaultController
+        vault: VaultController,
+        scope: CLIVaultScope
     ) -> (String, [String], [String]) {
+        var vaults: [String] = []
+        var items: [String] = []
+        func add(_ text: String, to list: inout [String]) {
+            if !text.isEmpty && !list.contains(text) { list.append(text) }
+        }
+        func addItem(_ item: String, vault name: String, field: String = "") {
+            let known = vault.cliKnownItem(item, vault: name, scope: scope)
+            add(known.vault, to: &vaults)
+            add(field.isEmpty ? known.item : "\(known.item) · \(field)", to: &items)
+        }
+
         switch op {
         case "resolve_refs":
-            let refs = (request["refs"] as? [String]) ?? []
-            let itemEnvs = (request["itemEnvs"] as? [BrowserJSON]) ?? []
-            var vSet: [String] = []
-            var iSet: [String] = []
-            for r in refs {
-                if let parsed = try? CLISecretRef.parse(r) {
-                    if !vSet.contains(parsed.vault) { vSet.append(parsed.vault) }
-                    let label = "\(parsed.item) · \(parsed.field)"
-                    if !iSet.contains(label) { iSet.append(label) }
-                }
+            for ref in (request["refs"] as? [String] ?? []).compactMap({ try? CLISecretRef.parse($0) }) {
+                addItem(ref.item, vault: ref.vault, field: ref.field)
             }
-            for ie in itemEnvs {
-                let vn = ie.string("vault")
-                let it = ie.string("item")
-                if !vn.isEmpty && !vSet.contains(vn) { vSet.append(vn) }
-                if !it.isEmpty && !iSet.contains(it) { iSet.append(it) }
+            for env in request["itemEnvs"] as? [BrowserJSON] ?? [] {
+                addItem(env.string("item"), vault: env.string("vault"))
             }
             let purpose = request.string("purpose")
             let titleKey = purpose == "run" ? "cli.promptRunTitle" : (purpose == "inject" ? "cli.promptInjectTitle" : "cli.promptReadTitle")
-            return (kfTr(titleKey), vSet, iSet)
-        case "item_get":
+            return (kfTr(titleKey), vaults, items)
+        case "item_get", "totp":
+            addItem(request.string("item"), vault: request.string("vault"))
             let reveal = request["reveal"] as? Bool == true
-            return (
-                kfTr(reveal ? "cli.promptReadTitle" : "cli.promptListTitle"),
-                request.string("vault").isEmpty ? [] : [request.string("vault")],
-                [request.string("item")]
-            )
-        case "totp":
-            return (
-                kfTr("cli.promptTotpTitle"),
-                request.string("vault").isEmpty ? [] : [request.string("vault")],
-                [request.string("item")]
-            )
+            let titleKey = op == "totp" ? "cli.promptTotpTitle" : (reveal ? "cli.promptReadTitle" : "cli.promptListTitle")
+            return (kfTr(titleKey), vaults, items)
         case "save_item":
-            return (
-                kfTr("cli.promptSaveTitle"),
-                request.string("vault").isEmpty ? [] : [request.string("vault")],
-                [request.string("title")]
-            )
+            let named = request.string("vault")
+            let home = (try? vault.cliVaultForNewItem(identifier: named, scope: scope))?.name ?? named
+            add(home, to: &vaults)
+            add(request.string("title"), to: &items)
+            return (kfTr("cli.promptSaveTitle"), vaults, items)
+        case "update_item":
+            return (kfTr("cli.promptEditTitle"), [], [])
+        case "archive_item":
+            return (kfTr("cli.promptArchiveTitle"), [], [])
+        case "delete_item":
+            return (kfTr("cli.promptDeleteTitle"), [], [])
+        case "restore_item":
+            return (kfTr("cli.promptRestoreTitle"), [], [])
         case "create_session":
-            let vaultsList = (request["vaults"] as? [String]) ?? []
-            let itemsList = (request["items"] as? [String]) ?? []
-            return (kfTr("cli.promptSessionTitle"), vaultsList, itemsList)
+            for name in request["vaults"] as? [String] ?? [] {
+                add(vault.cliKnownVault(name, scope: scope), to: &vaults)
+            }
+            for name in request["items"] as? [String] ?? [] {
+                add(vault.cliKnownItem(name, vault: "", scope: scope).item, to: &items)
+            }
+            return (kfTr("cli.promptSessionTitle"), vaults, items)
         default:
-            let vNames = vault.isUnlocked ? vault.cliVisibleVaults(scope: effectiveScope(lease: nil)).map(\.name) : []
-            return (kfTr("cli.promptListTitle"), vNames, [])
+            // A change that comes to nothing is asked about as a list, but it names an item.
+            if !request.string("item").isEmpty || !request.string("vault").isEmpty {
+                addItem(request.string("item"), vault: request.string("vault"))
+            } else if vault.isUnlocked {
+                vaults = vault.cliVisibleVaults(scope: scope).map(\.name)
+            }
+            return (kfTr("cli.promptListTitle"), vaults, items)
         }
+    }
+
+    /// Makes the change that was approved, and only that one: if the item is no longer the version
+    /// that the prompt described, nothing is written.
+    private func applyChange(
+        vault: VaultController,
+        op: String,
+        request: BrowserJSON,
+        shown: CLIItemChange,
+        scope: CLIVaultScope,
+        actor: String
+    ) throws -> BrowserJSON {
+        try vault.syncFromSharedStorageIfChangedStrict()
+        let id = shown.item.id
+        let current: CLIItemChange
+        do {
+            let latest = try vault.cliPrepareChange(op: op, request: request, id: id, scope: scope)
+            // An item whose vault is deleted moves to the default one and remains the same revision.
+            guard case .change(let change) = latest, change.item.revisionID == shown.item.revisionID,
+                  change.item.vaultID == shown.item.vaultID
+            else { throw CLIError.simple(.itemChanged) }
+            current = change
+        } catch let error as CLIError where [.itemNotFound, .invalidRequest, .desktopOnly].contains(error.code) {
+            throw CLIError.simple(.itemChanged)
+        }
+
+        do {
+            if let edit = current.edit {
+                if !edit.changed.isEmpty { try vault.cliSaveEdit(edit.item, of: current.item) }
+            } else if op == "archive_item" {
+                try vault.archiveItem(id, seen: current.item)
+            } else if op == "delete_item" {
+                try vault.deleteItem(id, seen: current.item)
+            } else if current.item.isDeleted {
+                try vault.restoreDeletedItem(id, seen: current.item)
+            } else {
+                try vault.unarchiveItem(id, seen: current.item)
+            }
+        } catch VaultActionError.concurrentModification {
+            throw CLIError.simple(.itemChanged)
+        }
+
+        let item = vault.cliItems(in: CLIItemState.allCases).first { $0.id == id } ?? current.item
+        guard let changed = current.edit?.changed else {
+            appendAudit(actor: actor, op: op, target: item.title, outcome: "ok")
+            return ["item": vault.cliItemSummaryJSON(item)]
+        }
+        if changed.isEmpty {
+            appendAudit(actor: actor, op: op, target: item.title, outcome: "unchanged")
+        } else {
+            appendAudit(actor: actor, op: op, target: "\(item.title): \(changed.joined(separator: ", "))", outcome: "ok")
+        }
+        return ["saved": !changed.isEmpty, "changed": changed, "item": vault.cliItemSummaryJSON(item)]
     }
 
     private func executeAuthorizedVaultOp(
@@ -848,8 +1048,11 @@ public final class MacCLIBridge: ObservableObject {
             }
             let kindFilter = VaultItemKind(rawValue: request.string("itemKind"))
             let query = request.string("query").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard let state = CLIItemState(rawValue: request["state"] as? String ?? CLIItemState.active.rawValue) else {
+                throw CLIError.simple(.invalidRequest, "Unknown item state")
+            }
 
-            let matched = vault.cliVisibleItems(scope: scope).filter { item in
+            let matched = vault.cliVisibleItems(scope: scope, state: state).filter { item in
                 if let vf = vaultFilter, item.vaultID != vf { return false }
                 if let kf = kindFilter, item.itemKind != kf { return false }
                 if !query.isEmpty {
@@ -859,7 +1062,7 @@ public final class MacCLIBridge: ObservableObject {
                 return true
             }
             appendAudit(actor: actor, op: op, target: "\(matched.count) items", outcome: "ok")
-            return ["items": matched.map { vault.cliItemSummaryJSON($0) }]
+            return ["items": matched.map { vault.cliItemSummaryJSON($0) }, "state": state.rawValue]
 
         case "item_get":
             let reveal = request["reveal"] as? Bool == true
@@ -939,27 +1142,16 @@ public final class MacCLIBridge: ObservableObject {
             guard let kind = VaultItemKind(rawValue: rawKind) else {
                 throw CLIError.simple(.invalidRequest, "Invalid itemKind '\(rawKind)'")
             }
-            let targetVaultID: UUID?
-            let rawVault = request.string("vault")
-            if !rawVault.isEmpty {
-                targetVaultID = try vault.cliResolveVault(identifier: rawVault, scope: scope).id
-            } else {
-                targetVaultID = vault.cliVisibleVaults(scope: scope).first(where: \.isDefault)?.id
-                    ?? vault.cliVisibleVaults(scope: scope).first?.id
-            }
+            let home = try vault.cliVaultForNewItem(identifier: request.string("vault"), scope: scope)
+            let sites = request["domains"] as? [String] ?? []
             let metaData = try JSONSerialization.data(withJSONObject: request["devMeta"] as? [String: String] ?? [:])
             let meta = try JSONDecoder().decode(DevCredentialMeta.self, from: metaData)
-            var reqDomains = (request["domains"] as? [String])?.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
-            let singleDom = request.string("domain").trimmingCharacters(in: .whitespacesAndNewlines)
-            if reqDomains.isEmpty && !singleDom.isEmpty {
-                reqDomains = [singleDom]
-            }
             let saved = try vault.saveLoginItem(
                 existingID: nil,
-                vaultID: targetVaultID,
+                vaultID: home?.id,
                 itemKind: kind,
                 title: request.string("title"),
-                domains: reqDomains,
+                domains: sites.isEmpty ? [request.string("domain")] : sites,
                 username: request.string("username"),
                 password: request.string("password"),
                 notes: request.string("notes"),
@@ -969,17 +1161,13 @@ public final class MacCLIBridge: ObservableObject {
             return ["saved": true, "item": vault.cliItemSummaryJSON(saved)]
 
         case "create_session":
-            let name = request.string("name").trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalName = name.isEmpty ? "Agent Session" : name
+            let session = RequestedSession(request)
             let rawVaults = (request["vaults"] as? [String]) ?? []
             let rawItems = (request["items"] as? [String]) ?? []
-            let rawCaps = Set(((request["allow"] as? [String]) ?? ["list", "run"]).map { $0.lowercased() })
-            let allowedCaps = rawCaps.intersection(["list", "run", "read", "inject", "totp", "write"])
-            guard !allowedCaps.isEmpty else {
+            guard !session.capabilities.isEmpty else {
                 throw CLIError.simple(.invalidRequest, "No valid capabilities specified")
             }
             let rawCmds = Set(((request["allowCommands"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-            let ttl = min(86_400, max(60, request["ttlSec"] as? Int ?? 1800))
 
             var scopedVaultIDs: Set<UUID>? = nil
             if !rawVaults.isEmpty {
@@ -1011,27 +1199,29 @@ public final class MacCLIBridge: ObservableObject {
             let tokenHash = Data(SHA256.hash(data: Data(token.utf8)))
             let leaseID = "agt_" + UUID().uuidString.prefix(8).lowercased()
             let now = Date()
-            let expires = now.addingTimeInterval(TimeInterval(ttl))
+            let expires = now.addingTimeInterval(TimeInterval(session.ttlSeconds))
 
             agentLeases[leaseID] = ScopedAgentLease(
                 id: leaseID,
                 tokenHash: tokenHash,
-                name: finalName,
+                name: session.name,
                 vaultIDs: scopedVaultIDs,
                 itemIDs: scopedItemIDs,
-                capabilities: allowedCaps,
+                capabilities: session.capabilities,
                 allowedCommands: rawCmds,
                 createdAt: now,
                 expiresAt: expires,
                 useCount: 0
             )
             refreshSessionsSnapshot()
-            appendAudit(actor: "CLI", op: "create_session", target: "\(finalName) (\(ttl)s)", outcome: "ok")
+            appendAudit(
+                actor: "CLI", op: "create_session", target: "\(session.name) (\(session.ttlSeconds)s)", outcome: "ok"
+            )
             return [
                 "id": leaseID,
-                "name": finalName,
+                "name": session.name,
                 "token": token,
-                "capabilities": Array(allowedCaps).sorted(),
+                "capabilities": session.capabilities.sorted(),
                 "allowCommands": Array(rawCmds).sorted(),
                 "expiresAtMs": Int64(expires.timeIntervalSince1970 * 1000),
             ]

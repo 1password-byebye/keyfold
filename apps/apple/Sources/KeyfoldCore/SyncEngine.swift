@@ -578,6 +578,12 @@ public enum SyncEngine {
         return .resolved(headIDs: heads)
     }
 
+    /// The versions of an item that the user has to choose from. Empty without a conflict.
+    private static func conflictChoices(_ heads: [LoginItem]) throws -> [LoginItem] {
+        let contents = heads.map { head -> UInt8 in head.isPermanentlyDeleted ? 2 : head.isDeleted ? 1 : 0 }
+        return zip(heads, try RustCryptoCore.conflictChoices(Data(contents))).filter { $0.1 == 1 }.map(\.0)
+    }
+
     private static func evaluateHistory(
         records: [AuthenticatedRecord],
         vaultID: Data,
@@ -680,8 +686,10 @@ public enum SyncEngine {
                 }
                 let expiredHeads = headItems.filter { $0.isExpiredInRecentlyDeleted(at: now) }
 
+                // A merge takes the first other head. One that was deleted for good holds nothing, so it comes last.
+                let heads = headItems.filter { !$0.isPermanentlyDeleted } + headItems.filter(\.isPermanentlyDeleted)
                 func normalizeVault(_ item: inout LoginItem) {
-                    item.headRevisionIDs = headIDs
+                    item.headRevisionIDs = heads.map(\.revisionID)
                     if !activeVaultIDs.contains(item.vaultID), let fallback = fallbackVaultID {
                         item.vaultID = fallback
                     }
@@ -692,30 +700,23 @@ public enum SyncEngine {
                     if !nonPurged.isEmpty {
                         itemHeadBranches[itemID] = nonPurged
                     }
+                    let choices = try conflictChoices(headItems)
+                    if !choices.isEmpty, let primary = activeHeads.first ?? archivedHeads.first {
+                        conflicts.append(ConflictBranch(
+                            id: itemID,
+                            itemTitle: primary.title,
+                            domain: primary.domain,
+                            branches: choices
+                        ))
+                    }
                 }
 
                 if var primary = activeHeads.first {
                     normalizeVault(&primary)
                     resolvedItems.append(primary)
-                    if headItems.count > 1 {
-                        conflicts.append(ConflictBranch(
-                            id: itemID,
-                            itemTitle: primary.title,
-                            domain: primary.domain,
-                            branches: headItems
-                        ))
-                    }
                 } else if var primary = archivedHeads.first {
                     normalizeVault(&primary)
                     archivedItems.append(primary)
-                    if headItems.count > 1 {
-                        conflicts.append(ConflictBranch(
-                            id: itemID,
-                            itemTitle: primary.title,
-                            domain: primary.domain,
-                            branches: headItems
-                        ))
-                    }
                 } else if var primary = trashedHeads.first {
                     normalizeVault(&primary)
                     deletedItems.append(primary)

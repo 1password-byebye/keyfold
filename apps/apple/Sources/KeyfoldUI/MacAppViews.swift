@@ -162,7 +162,8 @@ public struct KeyfoldMacRootView: View {
             }
         }
         .sheet(item: $cliPrompt) { prompt in
-            MacCLIApprovalSheet(prompt: prompt, bridge: cliBridge)
+            // What was typed for one request must not carry over to the next.
+            MacCLIApprovalSheet(prompt: prompt, bridge: cliBridge).id(prompt.id)
         }
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(

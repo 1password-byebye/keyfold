@@ -248,6 +248,10 @@ int32_t keyfold_batch_manifest(const uint8_t *data, size_t len, uint8_t reading,
  * Returns 0 + sorted heads, or 1 + missing parent. Invalid graphs fail. */
 int32_t keyfold_graph_heads(const uint8_t *data, size_t len, KeyfoldBuffer *out);
 int32_t keyfold_head_first(int64_t left_ms, const uint8_t left[32], int64_t right_ms, const uint8_t right[32]);
+/* Which versions of an item the user has to choose from. heads has one byte per head: 0 active or
+ * archived, 1 recently deleted, 2 deleted for good. out gets one byte per head: 1 for a choice.
+ * Without a conflict all are 0. */
+int32_t keyfold_conflict_choices(const uint8_t *heads, size_t count, KeyfoldBuffer *out);
 uint32_t keyfold_inventory_pages(void);
 uint32_t keyfold_inventory_ids(void);
 int64_t keyfold_record_version(void);
@@ -585,6 +589,22 @@ int32_t keyfold_resolve_ssh_connection(const uint8_t *request_utf8, size_t reque
  * Free output with keyfold_buffer_free. */
 int32_t keyfold_resolve_endpoint_edit(const uint8_t *request_utf8, size_t request_len,
                                      KeyfoldBuffer *out_json_utf8);
+/* Plan a command line edit of one item. Input JSON {kind,current,fieldIds,set,clear}: current has
+ * every key of core item_edit::ItemField (domains is an array, the others are strings), fieldIds
+ * are the IDs of its extra fields without their values, set and clear come from the caller as is.
+ * Returns {item,changes,changed}: the values to save, [{field,before,after,secret,cleared}] to show
+ * for approval, and the keys whose saved value differs. Reveal changed only once the caller may know
+ * what is stored. A refused edit returns {error,detail} instead. Carry over everything that is not
+ * in current. Treat request and response as sensitive.
+ * Free output with keyfold_buffer_free. */
+int32_t keyfold_plan_item_edit(const uint8_t *request_utf8, size_t request_len,
+                              KeyfoldBuffer *out_json_utf8);
+/* Check a save_item request of the command line before asking for approval. Input is that request
+ * as JSON. Returns {changes}, as keyfold_plan_item_edit does, or {error,detail} for a request that
+ * must not be put to the user. Sites are shown as they are saved. Treat the request as sensitive.
+ * Free output with keyfold_buffer_free. */
+int32_t keyfold_describe_new_item(const uint8_t *request_utf8, size_t request_len,
+                                 KeyfoldBuffer *out_json_utf8);
 /* Display-only endpoint. Input JSON {host,port,jumpHost,dbEngine,databaseName,fieldIds:[]}
  * includes field identifiers only, never protected values. Output JSON
  * {host,uriHost,port,dbDisplayPort,serverPort,jumpHost,dbEngine,databaseName,dbUriPath,

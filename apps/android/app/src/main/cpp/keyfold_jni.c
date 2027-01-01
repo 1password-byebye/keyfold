@@ -1246,16 +1246,17 @@ Java_app_keyfold_android_core_KeyfoldNative_fieldPreservesWhitespace(
     return keep ? JNI_TRUE : JNI_FALSE;
 }
 
-static jbyteArray endpoint_json(
+/* For core calls that take bytes and answer with bytes. */
+static jbyteArray call_with_bytes(
     JNIEnv *env, jbyteArray request,
-    int32_t (*resolve)(const uint8_t *, size_t, KeyfoldBuffer *)
+    int32_t (*call)(const uint8_t *, size_t, KeyfoldBuffer *)
 ) {
     if (!request) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
     jsize len = (*env)->GetArrayLength(env, request);
     jbyte *bytes = (*env)->GetByteArrayElements(env, request, NULL);
     if (!bytes) { throw_crypto_error(env, KF_ERR_PRIMITIVE); return NULL; }
     KeyfoldBuffer out = {NULL, 0, 0};
-    int32_t rc = resolve((const uint8_t *)bytes, (size_t)len, &out);
+    int32_t rc = call((const uint8_t *)bytes, (size_t)len, &out);
     (*env)->ReleaseByteArrayElements(env, request, bytes, JNI_ABORT);
     if (rc != KF_OK) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
     return buffer_to_jbytearray_and_free(env, out);
@@ -1264,19 +1265,19 @@ static jbyteArray endpoint_json(
 JNIEXPORT jbyteArray JNICALL
 Java_app_keyfold_android_core_KeyfoldNative_resolveEndpointEdit(JNIEnv *env, jclass clazz, jbyteArray request) {
     (void)clazz;
-    return endpoint_json(env, request, keyfold_resolve_endpoint_edit);
+    return call_with_bytes(env, request, keyfold_resolve_endpoint_edit);
 }
 
 JNIEXPORT jbyteArray JNICALL
 Java_app_keyfold_android_core_KeyfoldNative_resolveSshConnection(JNIEnv *env, jclass clazz, jbyteArray request) {
     (void)clazz;
-    return endpoint_json(env, request, keyfold_resolve_ssh_connection);
+    return call_with_bytes(env, request, keyfold_resolve_ssh_connection);
 }
 
 JNIEXPORT jbyteArray JNICALL
 Java_app_keyfold_android_core_KeyfoldNative_displayDevEndpoint(JNIEnv *env, jclass clazz, jbyteArray request) {
     (void)clazz;
-    return endpoint_json(env, request, keyfold_display_dev_endpoint);
+    return call_with_bytes(env, request, keyfold_display_dev_endpoint);
 }
 
 /* Device unlock tickets contain no root key. For the enrollment and open
@@ -1328,6 +1329,12 @@ Java_app_keyfold_android_core_KeyfoldNative_headFirst(JNIEnv *env, jclass cls,
     (*env)->GetByteArrayRegion(env, a, 0, 32, (jbyte *)left);
     (*env)->GetByteArrayRegion(env, b, 0, 32, (jbyte *)right);
     return keyfold_head_first(aTime, left, bTime, right) == 1;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_conflictChoices(JNIEnv *env, jclass cls, jbyteArray versions) {
+    (void)cls;
+    return call_with_bytes(env, versions, keyfold_conflict_choices);
 }
 
 JNIEXPORT jint JNICALL

@@ -20,15 +20,21 @@ public enum CLIErrorCode: String, Sendable {
     case identityMismatch = "identity_mismatch"
     case saveFailed = "save_failed"
     case unknownOp = "unknown_op"
+    case itemChanged = "item_changed"
+    case desktopOnly = "desktop_only"
 }
 
 public struct CLIErrorCandidate: Sendable, Equatable {
     public let id: String
     public let title: String
     public let vaultName: String
+    /// Where an item is. A vault has no state.
+    public var state: String?
 
     func toJSON() -> BrowserJSON {
-        ["id": id, "title": title, "vaultName": vaultName]
+        var json: BrowserJSON = ["id": id, "title": title, "vaultName": vaultName]
+        json["state"] = state
+        return json
     }
 }
 
@@ -88,6 +94,65 @@ struct CLISecretRef: Sendable, Equatable {
     }
 }
 
+/// Where an item is, as requests and replies name it.
+enum CLIItemState: String, CaseIterable, Sendable {
+    case active
+    case archived
+    case deleted
+
+    init(_ item: LoginItem) {
+        self = item.isDeleted ? .deleted : item.isArchived ? .archived : .active
+    }
+}
+
+/// A field that an edit changes, as the approval prompt shows it.
+public struct CLIFieldChange: Decodable, Equatable, Sendable {
+    public let field: String
+    /// What the field showed and will show. Always empty for a secret.
+    public let before: String
+    public let after: String
+    public let secret: Bool
+    public let cleared: Bool
+}
+
+/// What an edit comes to, as the core works it out.
+struct CLIItemEditPlan: Decodable, Sendable {
+    struct Values: Decodable, Sendable {
+        let title: String
+        let domains: [String]
+        let username: String
+        let password: String
+        let notes: String
+        let envPrefix: String
+        let provider: String
+        let endpoint: String
+        let host: String
+        let port: String
+        let dbEngine: String
+        let databaseName: String
+    }
+
+    /// The values to save.
+    let item: Values
+    /// To show when asking for approval.
+    let changes: [CLIFieldChange]
+    /// The fields whose saved value differs. Tell only someone who may know what is stored.
+    let changed: [String]
+}
+
+/// What a request to change an item comes to before anyone has approved it.
+enum CLIPreparedChange: Sendable {
+    /// The item already is as requested.
+    case unchanged(LoginItem)
+    case change(CLIItemChange)
+}
+
+struct CLIItemChange: Sendable {
+    /// The version of the item that the prompt describes.
+    let item: LoginItem
+    let edit: CLIItemEditPlan?
+}
+
 struct CLIVaultScope: Sendable {
     /// `nil` means all vaults in active identity are accessible.
     let allowedVaultIDs: Set<UUID>?
@@ -109,8 +174,12 @@ extension VaultController {
         vaults.filter { scope.allows(vaultID: $0.id) }
     }
 
-    func cliVisibleItems(scope: CLIVaultScope) -> [LoginItem] {
-        items.filter { scope.allows(item: $0) }
+    func cliItems(in states: [CLIItemState]) -> [LoginItem] {
+        (items + archivedItems + deletedItems).filter { states.contains(CLIItemState($0)) }
+    }
+
+    func cliVisibleItems(scope: CLIVaultScope, state: CLIItemState = .active) -> [LoginItem] {
+        cliItems(in: [state]).filter { scope.allows(item: $0) }
     }
 
     func cliResolveVault(identifier: String, scope: CLIVaultScope) throws -> VaultRecord {
@@ -142,7 +211,123 @@ extension VaultController {
         throw CLIError.simple(.vaultNotFound, "Vault '\(needle)' not found")
     }
 
-    func cliResolveItem(identifier: String, vaultIdentifier: String?, scope: CLIVaultScope) throws -> LoginItem {
+    /// The vault for a new item: the one that is named, or else the usual one within reach. `nil`
+    /// if the identity has no vault yet, in which case saving the item creates one.
+    func cliVaultForNewItem(identifier: String, scope: CLIVaultScope) throws -> VaultRecord? {
+        if !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return try cliResolveVault(identifier: identifier, scope: scope)
+        }
+        let withinReach = cliVisibleVaults(scope: scope)
+        if withinReach.isEmpty, !vaults.isEmpty || scope.allowedVaultIDs != nil {
+            throw CLIError.simple(.scopeDenied, "No vault is within the allowed CLI scope")
+        }
+        return withinReach.first(where: \.isDefault) ?? withinReach.first
+    }
+
+    /// Finds the item to change and works out what would be saved. `id` replaces the name in the
+    /// request once the item is known.
+    func cliPrepareChange(
+        op: String, request: BrowserJSON, id: UUID? = nil, scope: CLIVaultScope
+    ) throws -> CLIPreparedChange {
+        let states: [CLIItemState]
+        switch op {
+        case "delete_item": states = [.active, .archived]
+        case "restore_item": states = [.archived, .deleted]
+        default: states = [.active]
+        }
+        let item = try cliResolveItem(
+            identifier: id?.uuidString ?? request.string("item"),
+            vaultIdentifier: id == nil ? request["vault"] as? String : nil,
+            scope: scope, in: states
+        )
+        guard op == "update_item" else {
+            // An edit continues the version it shows and leaves the conflict to the user. These settle it.
+            if conflicts.contains(where: { $0.id == item.id }) {
+                throw CLIError.simple(
+                    .desktopOnly,
+                    "'\(item.title)' has versions from several devices that conflict; choose one in the Keyfold app first"
+                )
+            }
+            return .change(CLIItemChange(item: item, edit: nil))
+        }
+        let edit = try RustMigrationCore.planItemEdit(item, set: request["set"], clear: request["clear"])
+        return edit.changes.isEmpty ? .unchanged(item) : .change(CLIItemChange(item: item, edit: edit))
+    }
+
+    /// Saves the edited values. Everything that an edit cannot name stays as it is.
+    func cliSaveEdit(_ edit: CLIItemEditPlan.Values, of item: LoginItem) throws {
+        var meta = item.devMeta
+        meta.envPrefix = edit.envPrefix
+        meta.provider = edit.provider
+        meta.endpoint = edit.endpoint
+        meta.host = edit.host
+        meta.port = edit.port
+        meta.dbEngine = edit.dbEngine
+        meta.databaseName = edit.databaseName
+        _ = try saveLoginItem(
+            existingID: item.id,
+            vaultID: item.vaultID,
+            itemKind: item.itemKind,
+            title: edit.title,
+            domains: edit.domains,
+            username: edit.username,
+            password: edit.password,
+            notes: edit.notes,
+            devMeta: meta,
+            sections: item.sections,
+            expectedBaseRevisionID: item.revisionID,
+            skipPreSync: true
+        )
+    }
+
+    /// The name of a vault for the approval prompt. A caller can use an ID, which tells the user
+    /// nothing. Whatever is not found, or cannot be while Keyfold is locked, stays as typed.
+    func cliKnownVault(_ typed: String, scope: CLIVaultScope) -> String {
+        (try? cliResolveVault(identifier: typed, scope: scope))?.name ?? typed
+    }
+
+    /// The names of an item and its vault for the approval prompt. An ID can stand for one of
+    /// several items of the same name, so the account comes with it.
+    func cliKnownItem(
+        _ typed: String, vault typedVault: String, scope: CLIVaultScope
+    ) -> (vault: String, item: String) {
+        guard let item = try? cliResolveItem(identifier: typed, vaultIdentifier: typedVault, scope: scope) else {
+            return (cliKnownVault(typedVault, scope: scope), typed)
+        }
+        let needle = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let byName = item.title.caseInsensitiveCompare(needle) == .orderedSame
+        let account = item.subtitleText
+        let name = byName || account.isEmpty || account == item.title ? item.title : "\(item.title) · \(account)"
+        return (vault(for: item.vaultID)?.name ?? typedVault, name)
+    }
+
+    /// Finds the item that `identifier` names among those in `states`.
+    func cliResolveItem(
+        identifier: String, vaultIdentifier: String?, scope: CLIVaultScope, in states: [CLIItemState] = [.active]
+    ) throws -> LoginItem {
+        do {
+            return try resolveItem(identifier, vaultIdentifier: vaultIdentifier, scope: scope, among: cliItems(in: states))
+        } catch let notFound as CLIError where notFound.code == .itemNotFound {
+            let elsewhere = cliItems(in: CLIItemState.allCases.filter { !states.contains($0) })
+            guard let item = try? resolveItem(
+                identifier, vaultIdentifier: vaultIdentifier, scope: scope, among: elsewhere
+            ) else { throw notFound }
+            let place: String
+            switch CLIItemState(item) {
+            case .active: throw CLIError.simple(.itemNotFound, "'\(item.title)' is neither archived nor deleted")
+            case .archived: place = "archived"
+            case .deleted: place = "in Recently Deleted"
+            }
+            throw CLIError.simple(
+                .itemNotFound,
+                "'\(item.title)' is \(place). To bring it back: kfold item restore \(item.id.uuidString)"
+            )
+        }
+    }
+
+    private func resolveItem(
+        _ identifier: String, vaultIdentifier: String?, scope: CLIVaultScope, among all: [LoginItem]
+    ) throws -> LoginItem {
         let needle = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { throw CLIError.simple(.itemNotFound, "Empty item identifier") }
 
@@ -151,9 +336,8 @@ extension VaultController {
             return trimmed.isEmpty ? nil : try cliResolveVault(identifier: trimmed, scope: scope)
         }
 
-        let visible = cliVisibleItems(scope: scope).filter { item in
-            targetVault == nil || item.vaultID == targetVault?.id
-        }
+        let items = all.filter { targetVault == nil || $0.vaultID == targetVault?.id }
+        let visible = items.filter { scope.allows(item: $0) }
 
         if let uuid = UUID(uuidString: needle) {
             if let exact = visible.first(where: { $0.id == uuid }) {
@@ -176,7 +360,8 @@ extension VaultController {
                     CLIErrorCandidate(
                         id: $0.id.uuidString,
                         title: $0.title,
-                        vaultName: vault(for: $0.vaultID)?.name ?? ""
+                        vaultName: vault(for: $0.vaultID)?.name ?? "",
+                        state: CLIItemState($0).rawValue
                     )
                 }
             )
@@ -348,7 +533,8 @@ extension VaultController {
 
     func cliItemSummaryJSON(_ item: LoginItem) -> BrowserJSON {
         let v = vault(for: item.vaultID)
-        return [
+        let state = CLIItemState(item)
+        var summary: BrowserJSON = [
             "id": item.id.uuidString,
             "vaultId": item.vaultID.uuidString,
             "vaultName": v?.name ?? "",
@@ -360,26 +546,34 @@ extension VaultController {
             "subtitle": item.subtitleText,
             "hasTotp": item.primaryOTPField != nil,
             "updatedAtMs": Int64(item.updatedAt.timeIntervalSince1970 * 1000),
+            "state": state.rawValue,
         ]
+        let time = { (date: Date?) in Int64((date?.timeIntervalSince1970 ?? 0) * 1000) }
+        switch state {
+        case .active:
+            break
+        case .archived:
+            summary["archivedAtMs"] = time(item.archivedAt)
+        case .deleted:
+            summary["deletedAtMs"] = time(item.deletedAt)
+            summary["daysLeft"] = item.daysRemainingInRecentlyDeleted()
+        }
+        return summary
+    }
+
+    /// A name inside a `kfold://` reference. A slash would cut it short, and a shell would expand
+    /// the other two even between double quotes.
+    private static func cliRefSegment(_ name: String) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/$!"))
+        return name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
     }
 
     func cliItemDetailJSON(_ item: LoginItem, reveal: Bool) -> BrowserJSON {
-        let v = vault(for: item.vaultID)
-        let vaultSeg = (v?.name ?? item.vaultID.uuidString)
-            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.vaultID.uuidString
-        let itemSeg = item.title
-            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.id.uuidString
+        let vaultName = vault(for: item.vaultID)?.name ?? item.vaultID.uuidString
 
         func makeRef(_ field: String, section: String? = nil) -> BrowserJSON {
-            let fSeg = field.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? field
-            let uri: String
-            if let section, !section.isEmpty {
-                let sSeg = section.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? section
-                uri = "kfold://\(vaultSeg)/\(itemSeg)/\(sSeg)/\(fSeg)"
-            } else {
-                uri = "kfold://\(vaultSeg)/\(itemSeg)/\(fSeg)"
-            }
-            return ["field": field, "uri": uri]
+            let path = [vaultName, item.title] + (section.map { $0.isEmpty ? [] : [$0] } ?? []) + [field]
+            return ["field": field, "uri": "kfold://" + path.map(Self.cliRefSegment).joined(separator: "/")]
         }
 
         var refs: [BrowserJSON] = []
@@ -399,14 +593,18 @@ extension VaultController {
             refs.append(makeRef("ssh_private_key"))
         }
 
+        // An address is kept as it was entered, and can have a password in it.
+        let shown = { (address: String) in
+            !reveal && RustCryptoCore.urlHasEmbeddedUserinfo(address) ? "[REDACTED]" : address
+        }
         let database = item.itemKind == .database ? item.resolvedDevEndpoint : nil
         var devMetaOut: BrowserJSON = [
             "provider": item.devMeta.provider,
-            "endpoint": item.devMeta.endpoint,
+            "endpoint": shown(item.devMeta.endpoint),
             "envPrefix": item.devMeta.envPrefix,
             "expiresAt": item.devMeta.expiresAt,
             "scope": item.devMeta.scope,
-            "host": database?.host ?? item.devMeta.host,
+            "host": database?.host ?? shown(item.devMeta.host),
             "port": database?.port ?? item.devMeta.port,
             "sshPublicKey": item.devMeta.sshPublicKey,
             "jumpHost": item.devMeta.jumpHost,
@@ -431,6 +629,7 @@ extension VaultController {
                     refs.append(makeRef(f.label, section: sec.isUngrouped ? nil : sec.name))
                 }
                 let isSensitive = f.type.isSecret || f.type == .otp
+                    || (f.type == .url && RustCryptoCore.urlHasEmbeddedUserinfo(f.value))
                 let val: String
                 if f.type == .otp {
                     val = "[OTP]"
@@ -451,7 +650,8 @@ extension VaultController {
 
         var result = cliItemSummaryJSON(item)
         result["password"] = item.password.isEmpty ? "" : (reveal ? item.password : "[REDACTED]")
-        result["notes"] = (item.itemKind == .secureNote && !reveal && !item.notes.isEmpty) ? "[REDACTED]" : item.notes
+        // People keep recovery codes and the like in the notes of any item.
+        result["notes"] = !reveal && !item.notes.isEmpty ? "[REDACTED]" : item.notes
         result["devMeta"] = devMetaOut
         result["sections"] = sectionsOut
         result["references"] = refs

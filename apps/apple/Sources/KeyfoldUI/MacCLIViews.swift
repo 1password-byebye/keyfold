@@ -57,45 +57,20 @@ struct MacCLIApprovalSheet: View {
                 Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                if let name = prompt.proposedSessionName, !name.isEmpty {
-                    detailRow(kfTr("cli.fieldSession"), value: name)
-                }
-                if !prompt.proposedCapabilities.isEmpty {
-                    detailRow(kfTr("cli.fieldCaps"), value: prompt.proposedCapabilities.joined(separator: ", "))
-                }
-                if let ttl = prompt.proposedTTLSeconds {
-                    detailRow(kfTr("cli.fieldTTL"), value: "\(ttl / 60)m")
-                }
-                if !prompt.targetVaults.isEmpty {
-                    detailRow(kfTr("cli.fieldVault"), value: prompt.targetVaults.joined(separator: ", "))
-                }
-                if !prompt.targetItems.isEmpty {
-                    detailRow(kfTr("cli.fieldTarget"), value: prompt.targetItems.joined(separator: ", "))
-                }
-                if let cmd = prompt.commandPreview, !cmd.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(kfTr("cli.fieldCommand"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Indigo21.sub)
-                        Text(verbatim: cmd)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Indigo21.ink)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-                detailRow(
-                    kfTr("cli.fieldSource"),
-                    value: prompt.clientCwd.isEmpty
-                        ? prompt.terminalHint
-                        : "\(prompt.terminalHint) · \(prompt.clientCwd)"
-                )
+            // Long values scroll, so that the buttons stay on the screen.
+            ViewThatFits(in: .vertical) {
+                details
+                ScrollView { details }.scrollIndicatorsFlash(onAppear: true)
             }
-            .padding(14)
+            .frame(maxHeight: 340)
             .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Indigo21.line, lineWidth: 0.8))
+
+            if prompt.operation == "delete_item" {
+                Text(kfTr("item.recentlyDeletedNotice"))
+                    .font(.caption)
+                    .foregroundStyle(Indigo21.sub)
+            }
 
             if prompt.allowWindowOption {
                 Toggle(
@@ -111,7 +86,7 @@ struct MacCLIApprovalSheet: View {
                     Text(kfTr("cli.masterPasswordHint"))
                         .font(.caption)
                         .foregroundStyle(Indigo21.sub)
-                    SecureField(kfTr("auth.masterPwPlaceholder"), text: $masterPassword)
+                    SecureField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { triggerMasterPasswordApproval() }
                 }
@@ -125,36 +100,31 @@ struct MacCLIApprovalSheet: View {
 
             HStack(spacing: 10) {
                 IndigoSecondaryButton(kfTr("bridge.deny")) {
-                    bridge.denyPending()
+                    bridge.denyPending(prompt)
                 }
                 .keyboardShortcut(.cancelAction)
-                .disabled(isVerifying)
+                .frame(width: 120)
 
-                Spacer()
-
-                if prompt.canUseBiometry && !showPasswordField {
-                    Button(kfTr("cli.useMasterPassword")) {
-                        showPasswordField = true
-                    }
-                    .buttonStyle(.link)
-                    .disabled(isVerifying)
-
-                    IndigoPrimaryButton(kfTr("cli.approveBiometry"), systemImage: "lock.shield") {
-                        triggerBiometryApproval()
-                    }
-                    .disabled(isVerifying)
-                } else {
-                    if prompt.canUseBiometry {
-                        Button(kfTr("cli.approveBiometry")) {
-                            triggerBiometryApproval()
-                        }
-                        .disabled(isVerifying)
-                    }
+                if showPasswordField {
                     IndigoPrimaryButton(kfTr("cli.approvePassword"), systemImage: "key.fill") {
                         triggerMasterPasswordApproval()
                     }
-                    .disabled(isVerifying || masterPassword.isEmpty)
+                    .disabled(masterPassword.isEmpty)
+                } else {
+                    IndigoPrimaryButton(kfTr("cli.approveBiometry"), systemImage: "lock.shield") {
+                        triggerBiometryApproval()
+                    }
                 }
+            }
+            .disabled(isVerifying)
+
+            if prompt.canUseBiometry {
+                Button(kfTr(showPasswordField ? "cli.approveBiometry" : "cli.useMasterPassword")) {
+                    if showPasswordField { triggerBiometryApproval() } else { showPasswordField = true }
+                }
+                .buttonStyle(.link)
+                .disabled(isVerifying)
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(24)
@@ -163,13 +133,72 @@ struct MacCLIApprovalSheet: View {
         .interactiveDismissDisabled()
     }
 
+    /// What the command asks for. All of it is untrusted text.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Names may be long, and must not push what follows out of sight.
+            if let name = prompt.proposedSessionName ?? prompt.agentName, !name.isEmpty {
+                detailRow(kfTr("cli.fieldSession"), value: name).lineLimit(2)
+            }
+            if !prompt.proposedCapabilities.isEmpty {
+                detailRow(kfTr("cli.fieldCaps"), value: prompt.proposedCapabilities.joined(separator: ", "))
+            }
+            if let ttl = prompt.proposedTTLSeconds {
+                detailRow(kfTr("cli.fieldTTL"), value: "\((ttl + 59) / 60)m")
+            }
+            if !prompt.targetVaults.isEmpty {
+                detailRow(kfTr("cli.fieldVault"), value: prompt.targetVaults.joined(separator: ", "))
+                    .lineLimit(prompt.changes.isEmpty ? nil : 2)
+            }
+            // The changes of a new item name it in full.
+            if !prompt.targetItems.isEmpty, prompt.operation != "save_item" {
+                detailRow(kfTr("cli.fieldTarget"), value: prompt.targetItems.joined(separator: ", "))
+                    .lineLimit(prompt.changes.isEmpty ? nil : 2)
+            }
+            ForEach(prompt.changes, id: \.field) { change in
+                detailRow(kfTr("cli.field.\(change.field)"), text: changeText(change))
+            }
+            if let cmd = prompt.commandPreview, !cmd.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(kfTr("cli.fieldCommand"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Indigo21.sub)
+                    Text(verbatim: cmd)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Indigo21.ink)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            detailRow(
+                kfTr("cli.fieldSource"),
+                value: prompt.clientCwd.isEmpty
+                    ? prompt.terminalHint
+                    : "\(prompt.terminalHint) · \(prompt.clientCwd)"
+            )
+        }
+        .padding(14)
+    }
+
+    private func changeText(_ change: CLIFieldChange) -> Text {
+        let after = change.after.isEmpty ? kfTr("cli.changeCleared") : change.after
+        let new = Text(verbatim: change.secret && !change.cleared ? kfTr("cli.changeSecret") : after).bold()
+        guard !change.before.isEmpty else { return new }
+        return Text("\(Text(verbatim: change.before).foregroundStyle(Indigo21.sub)) → \(new)")
+    }
+
     private func detailRow(_ label: String, value: String) -> some View {
+        detailRow(label, text: Text(verbatim: value))
+    }
+
+    private func detailRow(_ label: String, text: Text) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(label)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Indigo21.sub)
                 .frame(width: 72, alignment: .leading)
-            Text(verbatim: value)
+            text
                 .font(.caption)
                 .foregroundStyle(Indigo21.ink)
                 .textSelection(.enabled)
@@ -184,6 +213,7 @@ struct MacCLIApprovalSheet: View {
         errorMessage = nil
         Task {
             let err = await bridge.approvePendingWithBiometry(
+                prompt,
                 grantWindow: grantWindow,
                 allowPlainRead: prompt.tier == .l2SecretRead && !bridge.alwaysConfirmSecretRead
             )
@@ -204,6 +234,7 @@ struct MacCLIApprovalSheet: View {
         Task {
             let err = await bridge.approvePendingWithMasterPassword(
                 pw,
+                for: prompt,
                 grantWindow: grantWindow,
                 allowPlainRead: prompt.tier == .l2SecretRead && !bridge.alwaysConfirmSecretRead
             )
@@ -404,7 +435,7 @@ struct MacCLISettingsView: View {
                                 Spacer()
                                 Text(entry.outcome)
                                     .font(.caption.monospaced())
-                                    .foregroundStyle(entry.outcome == "ok" ? Indigo21.brand : Indigo21.danger)
+                                    .foregroundStyle(["ok", "unchanged"].contains(entry.outcome) ? Indigo21.brand : Indigo21.danger)
                             }
                         }
                     }

@@ -14,5 +14,6 @@ workspace = true
 
 [dependencies]
 base64ct = { version = "1.8", features = ["alloc"] }
+keyfold-migration = { path = "../migration" }
 keyfold-native-host = { path = "../native-host" }
 zeroize = { version = "1.9", features = ["derive"] }

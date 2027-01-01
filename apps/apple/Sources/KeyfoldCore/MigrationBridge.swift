@@ -818,6 +818,48 @@ public enum RustMigrationCore {
         guard rc == KF_OK, let bytes = buf.ptr else { throw MigrationBridgeError.ffiError(rc) }
         return try JSONDecoder().decode([String: String].self, from: Data(bytes: bytes, count: buf.len))
     }
+
+    /// Works out what a command line edit comes to. `set` and `clear` are passed on as they came,
+    /// and the core refuses what they may not ask for. The result contains protected values.
+    static func planItemEdit(_ item: LoginItem, set: Any?, clear: Any?) throws -> CLIItemEditPlan {
+        let meta = item.devMeta
+        let current: [String: Any] = [
+            "title": item.title, "domains": item.domains, "username": item.username,
+            "password": item.password, "notes": item.notes,
+            "envPrefix": meta.envPrefix, "provider": meta.provider, "endpoint": meta.endpoint,
+            "host": meta.host, "port": meta.port, "dbEngine": meta.dbEngine, "databaseName": meta.databaseName
+        ]
+        let request: [String: Any] = [
+            "kind": item.itemKind.rawValue, "current": current,
+            "fieldIds": item.sections.flatMap(\.fields).map { $0.id.uuidString },
+            "set": set ?? NSNull(), "clear": clear ?? NSNull()
+        ]
+        return try answer(to: request, from: keyfold_plan_item_edit)
+    }
+
+    /// What to show when asking for approval of a new item. Throws for a request that must not be
+    /// put to the user.
+    static func describeNewItem(_ request: BrowserJSON) throws -> [CLIFieldChange] {
+        struct Shown: Decodable { let changes: [CLIFieldChange] }
+        return try (answer(to: request, from: keyfold_describe_new_item) as Shown).changes
+    }
+
+    /// Puts a command line request to the core, and throws what the core refuses.
+    private static func answer<Answer: Decodable>(
+        to request: [String: Any],
+        from core: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<KeyfoldBuffer>?) -> Int32
+    ) throws -> Answer {
+        let data = try JSONSerialization.data(withJSONObject: request)
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        let rc = data.withUnsafeBytes { core($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &buf) }
+        guard rc == KF_OK, let bytes = buf.ptr else { throw MigrationBridgeError.ffiError(rc) }
+        let reply = Data(bytes: bytes, count: buf.len)
+        if let refused = try? JSONDecoder().decode([String: String].self, from: reply), let error = refused["error"] {
+            throw CLIError.simple(CLIErrorCode(rawValue: error) ?? .invalidRequest, refused["detail"])
+        }
+        return try JSONDecoder().decode(Answer.self, from: reply)
+    }
     #endif
 
     static func endpointEdit(
@@ -1646,7 +1688,7 @@ public extension VaultController {
             items: active.map { item in
                 Self.mergeWireItem(
                     rehydratePasskeys(in: item),
-                    inConflict: conflicted.contains(item.id) || item.headRevisionIDs.count > 1
+                    inConflict: conflicted.contains(item.id)
                 )
             },
             setAsidePasskeys: setAsidePasskeysForMerge()
@@ -1764,7 +1806,7 @@ public extension VaultController {
     private func mergeStoredItem(_ saved: LoginItem, _ state: MergeAdapterState) -> MergeWireItem {
         Self.mergeWireItem(
             rehydratePasskeys(in: saved),
-            inConflict: saved.headRevisionIDs.count > 1 || state.conflictedItemIDs.contains(saved.id)
+            inConflict: state.conflictedItemIDs.contains(saved.id)
         )
     }
 

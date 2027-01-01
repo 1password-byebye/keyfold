@@ -107,8 +107,14 @@ pub struct PendingPromptView {
     pub id: String,
     pub tier: CliTier,
     pub op: String,
+    /// Names the interface text that says what is asked for.
+    pub title_key: &'static str,
     pub target_vaults: Vec<String>,
     pub target_items: Vec<String>,
+    /// The fields that an edit changes, as `field`, `before`, `after`, `secret` and `cleared`.
+    pub changes: Vec<Value>,
+    /// The Agent lease that the request came with.
+    pub agent_name: Option<String>,
     pub command_preview: Option<String>,
     pub client_cwd: String,
     pub terminal_hint: String,
@@ -127,8 +133,11 @@ impl PendingPromptView {
             "id": self.id,
             "tier": self.tier.as_str(),
             "op": self.op,
+            "titleKey": self.title_key,
             "targetVaults": self.target_vaults,
             "targetItems": self.target_items,
+            "changes": self.changes,
+            "agentName": self.agent_name,
             "commandPreview": self.command_preview,
             "clientCwd": self.client_cwd,
             "terminalHint": self.terminal_hint,
@@ -248,15 +257,9 @@ impl CliAccess {
         self.cancel_pending();
     }
 
+    /// Withdraws the prompt without an answer. The request that waits for one notices.
     pub fn cancel_pending(&mut self) {
-        if let Some(p) = self.pending.take() {
-            let _ = p.responder.try_send(ApprovalOutcome {
-                approved: false,
-                grant_window: false,
-                window_secs: 0,
-                allow_plain_read: false,
-            });
-        }
+        self.pending = None;
     }
 
     pub fn cancel_pending_by_id(&mut self, request_id: &str) {
@@ -274,7 +277,8 @@ impl CliAccess {
         }
         self.leases.retain(|_, l| l.expires_at > now);
         if self.pending.as_ref().is_some_and(|p| p.expires <= now) {
-            self.cancel_pending();
+            // Without an answer, the request that waits reports a timeout and not a refusal.
+            self.pending = None;
         }
     }
 
@@ -516,7 +520,9 @@ impl CliAccess {
                 "expiresAtMs": exp_ms,
             }));
         }
-        for l in self.leases.values() {
+        let mut leases: Vec<&ScopedAgentLease> = self.leases.values().collect();
+        leases.sort_by_key(|l| std::cmp::Reverse(l.created_at_ms));
+        for l in leases {
             let caps: Vec<&String> = l.capabilities.iter().collect();
             let cmds: Vec<&String> = l.allowed_commands.iter().collect();
             out.push(json!({
@@ -642,4 +648,47 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(id: &str) -> PendingPromptView {
+        PendingPromptView {
+            id: id.into(),
+            tier: CliTier::L3Write,
+            op: "delete_item".into(),
+            title_key: "cli.promptDeleteTitle",
+            target_vaults: Vec::new(),
+            target_items: Vec::new(),
+            changes: Vec::new(),
+            agent_name: None,
+            command_preview: None,
+            client_cwd: String::new(),
+            terminal_hint: String::new(),
+            client_pid: None,
+            is_vault_locked: false,
+            allow_window_option: false,
+            default_window_secs: 0,
+            proposed_session_name: None,
+            proposed_capabilities: Vec::new(),
+            proposed_ttl_secs: None,
+        }
+    }
+
+    #[test]
+    fn an_unanswered_prompt_is_not_a_refusal() {
+        let mut access = CliAccess::load(&std::env::temp_dir().join("keyfold-no-such-folder"));
+        let request = access.begin_approval(view("late")).unwrap();
+        access.pending.as_mut().unwrap().expires = Instant::now();
+        assert!(access.pending_prompt_json().is_none());
+        assert_eq!(request.try_recv().unwrap_err(), mpsc::TryRecvError::Disconnected);
+        assert!(access.decide_pending("late", true, false, None, false).is_err());
+
+        let request = access.begin_approval(view("refused")).unwrap();
+        access.decide_pending("refused", false, false, None, false).unwrap();
+        assert!(!request.try_recv().unwrap().approved);
+        assert_eq!(access.begin_approval(view("next")).err(), Some("approval_cooldown"));
+    }
 }

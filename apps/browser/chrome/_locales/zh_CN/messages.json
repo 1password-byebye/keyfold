@@ -836,11 +836,53 @@
   "cli_authWindowTitle": {
     "message": "验证后的免重复确认窗口"
   },
+  "cli_changeCleared": {
+    "message": "清除"
+  },
+  "cli_changeSecret": {
+    "message": "新内容，不在这里显示"
+  },
   "cli_enableTitle": {
     "message": "启用命令行（kfold）集成"
   },
   "cli_errAuthFailed": {
     "message": "生物识别或系统密码验证未通过"
+  },
+  "cli_field_databaseName": {
+    "message": "数据库名"
+  },
+  "cli_field_dbEngine": {
+    "message": "数据库引擎"
+  },
+  "cli_field_domains": {
+    "message": "网站"
+  },
+  "cli_field_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "cli_field_envPrefix": {
+    "message": "环境变量前缀"
+  },
+  "cli_field_host": {
+    "message": "主机"
+  },
+  "cli_field_notes": {
+    "message": "备注"
+  },
+  "cli_field_password": {
+    "message": "密码"
+  },
+  "cli_field_port": {
+    "message": "端口"
+  },
+  "cli_field_provider": {
+    "message": "服务商"
+  },
+  "cli_field_title": {
+    "message": "名称"
+  },
+  "cli_field_username": {
+    "message": "用户名"
   },
   "cli_fieldCaps": {
     "message": "授权能力"
@@ -920,6 +962,15 @@
   "cli_noActiveSessions": {
     "message": "当前没有活跃的命令行或 Agent 会话。"
   },
+  "cli_promptArchiveTitle": {
+    "message": "命令行请求存档条目"
+  },
+  "cli_promptDeleteTitle": {
+    "message": "命令行请求删除条目"
+  },
+  "cli_promptEditTitle": {
+    "message": "命令行请求修改条目"
+  },
   "cli_promptInjectTitle": {
     "message": "命令行请求渲染凭据模板"
   },
@@ -928,6 +979,9 @@
   },
   "cli_promptReadTitle": {
     "message": "命令行请求读取明文凭据"
+  },
+  "cli_promptRestoreTitle": {
+    "message": "命令行请求恢复条目"
   },
   "cli_promptRunTitle": {
     "message": "命令行请求注入运行命令"

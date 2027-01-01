@@ -233,6 +233,7 @@ enum CLISocket {
             let replyData = await bridge.handleDecryptedRequest(
                 plainData,
                 connectionID: connID,
+                isConnected: { !hasEnded(fd) },
                 notifyPending: { pendingData in
                     _ = pendingBox.sealAndSendData(pendingData)
                 }
@@ -243,6 +244,13 @@ enum CLISocket {
             tunnel = pendingBox.tunnel
             if !finalSent { return }
         }
+    }
+
+    /// Whether the other side has finished, as it does when the command is interrupted.
+    fileprivate static func hasEnded(_ fd: Int32) -> Bool {
+        var peekByte: UInt8 = 0
+        let n = recv(fd, &peekByte, 1, MSG_PEEK | MSG_DONTWAIT)
+        return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
     }
 
     private static func readFrameAsync(fd: Int32) async throws -> Data {
@@ -316,13 +324,9 @@ private final class DisconnectWatcher: @unchecked Sendable {
     func start() {
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue.global(qos: .utility))
         src.setEventHandler { [weak self] in
-            guard let self else { return }
-            var peekByte: UInt8 = 0
-            let n = recv(self.fd, &peekByte, 1, MSG_PEEK | MSG_DONTWAIT)
-            if n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                self.stop()
-                self.onDisconnect()
-            }
+            guard let self, CLISocket.hasEnded(self.fd) else { return }
+            self.stop()
+            self.onDisconnect()
         }
         lock.lock()
         source = src

@@ -48,6 +48,40 @@ sas_code    = u32_be(HKDF-Expand(info = "keyfold/kfcli1/sas-code", len = 4)) % 1
 
 `kfold auth` 通过 `create_session` 请求短期租约。请求包含 `vaults`、`items`、`allow`、`allowCommands` 和 `ttlSec`。宿主在内存中维护租约，批准后向调用方返回 `kfs_<64-hex>` 格式的令牌。客户端通过 `KEYFOLD_SESSION` 将令牌带入后续请求。桌面端可列出和吊销租约。
 
+### 改动条目
+
+`save_item` 新建条目，其他请求用 `item` 和可选的 `vault` 指定已有条目。每次都要在桌面端确认，不受授权窗口和租约影响。
+
+| 请求 | 可以指定的条目 | 结果 |
+| --- | --- | --- |
+| `update_item` | 使用中 | 按 `set` 和 `clear` 修改字段，返回 `saved`、`changed` 和 `item` |
+| `archive_item` | 使用中 | 存档，返回 `item` |
+| `delete_item` | 使用中、已存档 | 移到「最近删除」，返回 `item` |
+| `restore_item` | 已存档、最近删除 | 恢复，返回 `item` |
+
+```json
+{"id":"r_1","op":"update_item","item":"GitHub","set":{"username":"alice","domains":["github.com"]},"clear":["notes"]}
+```
+
+[编辑规则](../core/migration/src/item_edit.rs)定义每个字段适用的条目类型、能否清空和是否保密，并算出保存内容和确认窗口要显示的改动。新建条目也按这份规则检查和显示。`kfold` 用同一份规则检查命令，Windows 直接调用，Mac 使用 `keyfold_plan_item_edit` 和 `keyfold_describe_new_item`。请求不能指定的内容由宿主原样带过，包括验证码、通行密钥、SSH 密钥和自定义字段。
+
+宿主按以下顺序处理：
+
+1. 在租约范围内找到唯一条目，算出改动。保险库锁定时无法说明将改动什么，直接返回 `vault_locked`。
+2. 显示保险库、条目和改动，等待确认。没有实际变化时不保存，按 `item_list` 授权后返回 `saved: false`。
+3. 批准后按 ID 重新读取并核对租约、版本和保险库，与确认窗口显示的不同则不保存。
+4. 用桌面端的保存入口写入新版本。编辑只接在已显示的版本之后，旧版本仍在加密历史中，已有的冲突也保留。存档、删除和恢复会结束冲突，所以要求用户先在桌面端选择版本。恢复多台设备各自删除过的条目时，也只接在已显示的版本之后，其他有内容的版本留作冲突。
+
+| 错误码 | 含义 |
+| --- | --- |
+| `item_changed` | 等待确认时条目已变化。重新运行命令，确认窗口会显示最新内容 |
+| `desktop_only` | 字段被隐藏，连接地址含有命令行无法表示的部分，或条目有冲突版本，需要在桌面端处理 |
+| `approval_timeout` | 60 秒内无人确认。用户拒绝，或等待时保险库被锁定，返回 `approval_denied` |
+
+`item_list` 的 `state` 可以是 `active`、`archived` 或 `deleted`，默认 `active`，响应带回实际使用的值。旧版桌面端不带回 `state`，`kfold` 会提示更新，不会把使用中的条目当作已删除的条目列出。
+
+### 空闲计时
+
 需要授权的操作成功后，宿主重新开始桌面端的[空闲计时](architecture.md#桌面空闲锁定与浏览器解锁请求)。`status`、`lock`、`generate_password`、`list_sessions`、`revoke_session` 和失败的请求不计。空闲到期后保险库锁定，授权窗口和租约一并清除，下次请求需要重新授权。
 
 ## 字段引用

@@ -1137,13 +1137,23 @@ public final class VaultController: ObservableObject {
         return try persistSealedUpdate(moved, previousRevision: oldItem.revisionID)
     }
 
+    /// Finds the item to archive, delete or restore. If the user agreed to change the version in
+    /// `seen`, no other one will do. Another head counts as well, because most changes merge all.
+    private func findVersion(of itemID: UUID, in list: [LoginItem], seen: LoginItem?) throws -> LoginItem? {
+        let item = list.first { $0.id == itemID }
+        if let seen, item?.revisionID != seen.revisionID || item?.headRevisionIDs != seen.headRevisionIDs {
+            throw VaultActionError.concurrentModification
+        }
+        return item
+    }
+
     /// Archives an active item so it is hidden from the main list, AutoFill, CLI, and Browser Bridge,
     /// while remaining encrypted, synced, and restorable anytime.
     @discardableResult
-    public func archiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
+    public func archiveItem(_ itemID: UUID, at now: Date = Date(), seen: LoginItem? = nil) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
         try syncFromSharedStorageIfChangedStrict()
-        guard let oldItem = items.first(where: { $0.id == itemID }) else {
+        guard let oldItem = try findVersion(of: itemID, in: items, seen: seen) else {
             throw VaultActionError.emptyRequiredFields
         }
         var archived = rehydratePasskeys(in: oldItem)
@@ -1162,10 +1172,10 @@ public final class VaultController: ObservableObject {
 
     /// Restores an archived item back into its active vault (falling back to the default vault if removed).
     @discardableResult
-    public func unarchiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
+    public func unarchiveItem(_ itemID: UUID, at now: Date = Date(), seen: LoginItem? = nil) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
         try syncFromSharedStorageIfChangedStrict()
-        guard let oldItem = archivedItems.first(where: { $0.id == itemID }) else {
+        guard let oldItem = try findVersion(of: itemID, in: archivedItems, seen: seen) else {
             throw VaultActionError.emptyRequiredFields
         }
         let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
@@ -1188,11 +1198,10 @@ public final class VaultController: ObservableObject {
     }
 
     /// Soft-deletes an active or archived item into Recently Deleted (retained for 30 days).
-    public func deleteItem(_ itemID: UUID, at now: Date = Date()) throws {
+    public func deleteItem(_ itemID: UUID, at now: Date = Date(), seen: LoginItem? = nil) throws {
         guard isUnlocked else { throw VaultActionError.locked }
         try syncFromSharedStorageIfChangedStrict()
-        guard let oldItem = items.first(where: { $0.id == itemID })
-            ?? archivedItems.first(where: { $0.id == itemID }) else { return }
+        guard let oldItem = try findVersion(of: itemID, in: items + archivedItems, seen: seen) else { return }
         var tombstone = rehydratePasskeys(in: oldItem)
         tombstone.isDeleted = true
         tombstone.deletedAt = now
@@ -1207,12 +1216,20 @@ public final class VaultController: ObservableObject {
     }
 
     /// Restores a recently deleted item back to its active vault (falling back to the default vault if removed).
+    /// With `seen`, only that version is restored, and others with content stay as a conflict.
     @discardableResult
-    public func restoreDeletedItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
+    public func restoreDeletedItem(_ itemID: UUID, at now: Date = Date(), seen: LoginItem? = nil) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
         try syncFromSharedStorageIfChangedStrict()
-        guard let oldItem = deletedItems.first(where: { $0.id == itemID }) else {
+        guard var oldItem = try findVersion(of: itemID, in: deletedItems, seen: seen) else {
             throw VaultActionError.emptyRequiredFields
+        }
+        if seen != nil {
+            // A deleted item is not listed as a conflict, so whoever agreed to this version does not
+            // know of another one. It stays, and the app asks which one to keep. A version that was
+            // deleted for good is empty and leaves nothing to choose.
+            let withContent = (itemHeadBranches[itemID] ?? []).map(\.revisionID)
+            oldItem.headRevisionIDs.removeAll(where: withContent.contains)
         }
         let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
             ? oldItem.vaultID
@@ -2220,10 +2237,15 @@ public final class VaultController: ObservableObject {
                 .filter { !$0.isEmpty }
         }
 
-        // Preserve the exact text used by core for duplicate detection.
+        // An import keeps text to the byte, as core compares it to detect duplicates. Text that a
+        // later save leaves alone stays that way.
         let importing = exclusiveImport?.isWriting == true
-        let cleanUser = importing ? username : username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanNotes = importing ? notes : notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        func clean(_ text: String, stored: String?) -> String {
+            importing || text == stored ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let cleanUser = clean(username, stored: oldItem?.username)
+        let comparedUser = importing ? username : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes = clean(notes, stored: oldItem?.notes)
         // Only a username check or favorite inheritance needs the site's accounts.
         let needsSiteAccounts = !allowDuplicateUsername || importedFavorite == nil
         let targetGroupKey: String? = (needsSiteAccounts && itemKind == .login && !cleanDomains.isEmpty)
@@ -2231,7 +2253,7 @@ public final class VaultController: ObservableObject {
             : nil
         let existingSiteInVault = targetGroupKey.map { accounts(forGroupKey: $0, vaultID: resolvedVaultID) } ?? []
 
-        let rawTitle = importing ? title : title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = clean(title, stored: oldItem?.title)
         let cleanTitle: String
         if !rawTitle.isEmpty {
             cleanTitle = rawTitle
@@ -2256,7 +2278,7 @@ public final class VaultController: ObservableObject {
                 guard let old = oldItem,
                       old.itemKind == .login,
                       old.vaultID == resolvedVaultID,
-                      sameUserExactly(old.username.trimmingCharacters(in: .whitespacesAndNewlines), cleanUser) else {
+                      sameUserExactly(old.username.trimmingCharacters(in: .whitespacesAndNewlines), comparedUser) else {
                     return false
                 }
                 let oldSet = Set(old.domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
@@ -2266,10 +2288,11 @@ public final class VaultController: ObservableObject {
             // Accounts without a username cannot collide; they stay distinguishable by content.
             // Verify domain overlap via full Rust PSL so distinct registrable domains under
             // multi-label ccSLDs (e.g. a.co.ke vs b.co.ke) never falsely collide.
-            if !allowDuplicateUsername, !unchangedLoginIdentity, !cleanUser.isEmpty, !cleanDomains.isEmpty,
+            if !allowDuplicateUsername, !unchangedLoginIdentity, !comparedUser.isEmpty, !cleanDomains.isEmpty,
                existingSiteInVault.contains(where: { existing in
                    // Bytes, as the core compares user names: `é` and `e` + U+0301 are two accounts.
-                   guard sameUserExactly(existing.username, cleanUser) && existing.id != existingID else { return false }
+                   guard sameUserExactly(existing.username.trimmingCharacters(in: .whitespacesAndNewlines), comparedUser),
+                         existing.id != existingID else { return false }
                    return cleanDomains.contains(where: { d in
                        existing.domains.contains(where: { ed in
                            ed.caseInsensitiveCompare(d) == .orderedSame

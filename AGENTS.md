@@ -34,7 +34,7 @@ swift test --package-path apps/apple
 (cd apps/android && ./gradlew :app:testDebugUnitTest :app:assembleDebug --offline)
 
 # Windows
-node --test apps/windows/tests/otp_copy_test.mjs apps/windows/tests/migration_preview_test.mjs
+node --test apps/windows/tests/cli_approval_test.mjs apps/windows/tests/otp_copy_test.mjs apps/windows/tests/migration_preview_test.mjs
 cargo test --offline --manifest-path apps/windows/Cargo.toml
 cargo clippy --offline --manifest-path apps/windows/Cargo.toml -- -D warnings
 

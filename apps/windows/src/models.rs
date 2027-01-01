@@ -1042,7 +1042,9 @@ impl LoginItem {
             VaultItemKind::Login if self.username.trim().is_empty() => self.display_domains_summary(),
             VaultItemKind::Login => self.username.clone(),
             VaultItemKind::ApiCredential => {
-                let parts: Vec<&str> = [m.provider.trim(), self.username.trim(), m.endpoint.trim()]
+                // A password that is part of the address does not belong in a list.
+                let endpoint = Some(m.endpoint.trim()).filter(|e| !keyfold_migration::url_has_embedded_userinfo(e));
+                let parts: Vec<&str> = [m.provider.trim(), self.username.trim(), endpoint.unwrap_or("")]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .take(2)

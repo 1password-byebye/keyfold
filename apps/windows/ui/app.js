@@ -2079,6 +2079,31 @@ document.addEventListener('visibilitychange', updateConnection);
 let checkingCli = false;
 let latestCliStatus = null;
 
+// What the command line asks for, as rows of a definition list. All of it is untrusted text.
+function cliPromptRows(pending) {
+  const list = (values, separator) => esc((values || []).filter(Boolean).join(separator));
+  const change = (c) => {
+    const after = c.secret && !c.cleared ? t('cli.changeSecret') : c.after || t('cli.changeCleared');
+    return `${c.before ? `<span class="sub">${esc(c.before)}</span> → ` : ''}<strong>${esc(after)}</strong>`;
+  };
+  const source = [pending.terminalHint || 'CLI', pending.clientCwd, pending.clientPid && `PID ${pending.clientPid}`];
+  // Names may be long, and must not push what follows out of sight.
+  const name = (html) => html && `<div class="cli-name">${html}</div>`;
+  const place = (values, separator) => pending.changes?.length ? name(list(values, separator)) : list(values, separator);
+  const rows = [
+    ['cli.fieldSession', name(esc(pending.proposedSessionName || pending.agentName))],
+    ['cli.fieldCaps', list(pending.proposedCapabilities, ', ')],
+    ['cli.fieldTTL', pending.proposedTtlSecs ? `${Math.ceil(pending.proposedTtlSecs / 60)}m` : ''],
+    ['cli.fieldVault', place(pending.targetVaults, ', ')],
+    // The changes of a new item name it in full.
+    ['cli.fieldTarget', pending.op === 'save_item' ? '' : place(pending.targetItems, ' · ')],
+    ...(pending.changes || []).map((c) => [`cli.field.${c.field}`, change(c)]),
+    ['cli.fieldCommand', esc(pending.commandPreview)],
+    ['cli.fieldSource', list(source, ' · ')],
+  ];
+  return rows.filter(([, html]) => html).map(([key, html]) => `<dt>${esc(t(key))}</dt><dd>${html}</dd>`).join('');
+}
+
 async function pollCliBridge() {
   if (checkingCli || !state || document.hidden || importOverlayShown()) return;
   checkingCli = true;
@@ -2098,26 +2123,19 @@ async function pollCliBridge() {
         decided = true;
         api('/api/cli/decide', { requestId: pending.id, allow: false }).catch(() => {});
       };
-      const targets = [...(pending.targetVaults || []), ...(pending.targetItems || [])].join(' · ');
-      const cmdHtml = pending.commandPreview
-        ? `<div class="callout neutral mono" style="margin:8px 0;font-size:12px">${esc(pending.commandPreview)}</div>`
-        : '';
       const winMins = Math.max(1, Math.floor((pending.defaultWindowSecs || 600) / 60));
       const winToggle = pending.allowWindowOption
         ? `<label style="display:flex;align-items:center;gap:8px;margin:10px 0"><input type="checkbox" id="cliGrantWindow" ${pending.tier !== 'L2' ? 'checked' : ''}><span>${esc(t('cli.grantWindowToggle', { minutes: String(winMins) }))}</span></label>`
         : '';
       showModal(
-        `[${pending.tier}] ${t('cli.navTitle')}`,
-        `<p><strong>${esc(pending.op)}</strong>${pending.isVaultLocked ? ` · <span style="color:var(--warn)">${esc(t('cli.lockedWillUnlock'))}</span>` : ''}</p>
-         ${targets ? `<p class="sub">${esc(targets)}</p>` : ''}
-         ${cmdHtml}
-         <p class="sub" style="font-size:12px">${esc(pending.terminalHint || 'CLI')}${pending.clientCwd ? ' · ' + esc(pending.clientCwd) : ''}${pending.clientPid ? ' (PID ' + esc(String(pending.clientPid)) + ')' : ''}</p>
+        t(pending.titleKey),
+        `<dl class="cli-request">${cliPromptRows(pending)}</dl>
+         ${pending.op === 'delete_item' ? `<p class="sub">${esc(t('item.recentlyDeletedNotice'))}</p>` : ''}
+         ${pending.isVaultLocked ? `<p class="callout warn">${esc(t('cli.lockedWillUnlock'))}</p>` : ''}
          ${winToggle}
-         <div class="field-group" style="margin:10px 0">
-           <label>${esc(t('cli.masterPasswordHint'))}</label>
-           <input type="password" id="cliMasterPw" placeholder="${esc(t('auth.masterPasswordPlaceholder'))}">
-         </div>
-         <div id="cliApprovalErr" style="color:var(--danger);font-size:12px;margin-bottom:8px"></div>
+         <label class="field-label" for="cliMasterPw">${esc(t('cli.masterPasswordHint'))}</label>
+         <input id="cliMasterPw" type="password" class="input" autocomplete="current-password" placeholder="${esc(t('auth.masterPasswordPlaceholder'))}" />
+         <div id="cliApprovalErr" role="alert" style="color:var(--danger);font-size:12px;margin:6px 0 10px"></div>
          <div class="row-between">
            <button id="denyCliApproval" class="btn secondary">${esc(t('bridge.deny'))}</button>
            <button id="allowCliApproval" class="btn primary">${esc(t('cli.approvePassword'))}</button>

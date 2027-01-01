@@ -11,9 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use keyfold_migration::item_edit::{
+    EditableItem, FieldChange, ItemEdit, ItemEditPlan, REDACTED, describe_new_item, plan_item_edit,
+};
+use keyfold_migration::url_has_embedded_userinfo;
 use keyfold_native_host::MAX_NATIVE_MESSAGE_BYTES;
 use keyfold_native_host::tunnel::TunnelSession;
 use serde_json::{Value, json};
@@ -23,9 +28,12 @@ use crate::cli_access::{
     CLI_APPROVAL_TIMEOUT_SECS, CliScope, CliSecretRef, CliTier, PendingPromptView, ScopedAgentLease,
 };
 use crate::models::{
-    DevCredentialMeta, ExtraField, ExtraFieldType, LoginItem, VaultItemKind, VaultRecord,
+    DevCredentialMeta, ExtraField, ExtraFieldType, LoginItem, VaultItemKind, VaultRecord, now_unix_ms,
 };
-use crate::vault::{SaveItemInput, VaultController};
+use crate::vault::{ITEM_CHANGED, SaveItemInput, VaultController, VaultSnapshot, displaced_address_section};
+
+/// How often a waiting request looks whether its client is still there.
+const CLIENT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
 pub struct CliBridgeServerHandle {
     pub endpoint: String,
@@ -221,7 +229,35 @@ fn start_unix_cli_socket_loop(
     Ok(())
 }
 
-fn serve_kfcli1_stream<S: Read + Write>(
+/// The end of a connection to `kfold` that replies are written to.
+trait CliClient: Write {
+    /// Whether the program at the other end is still there. It sends nothing while it waits for
+    /// a reply.
+    fn is_connected(&self) -> bool;
+}
+
+#[cfg(windows)]
+impl CliClient for std::fs::File {
+    #[allow(unsafe_code)]
+    fn is_connected(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr::null_mut;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        unsafe { PeekNamedPipe(self.as_raw_handle() as _, null_mut(), 0, null_mut(), null_mut(), null_mut()) != 0 }
+    }
+}
+
+#[cfg(unix)]
+impl CliClient for std::os::unix::net::UnixStream {
+    fn is_connected(&self) -> bool {
+        let mut stream = self;
+        let waits = self.set_nonblocking(true).is_ok()
+            && stream.read(&mut [0]).is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock);
+        self.set_nonblocking(false).is_ok() && waits
+    }
+}
+
+fn serve_kfcli1_stream<S: Read + CliClient>(
     mut stream: S,
     vault: Arc<VaultController>,
     client_pid: Option<u32>,
@@ -338,11 +374,11 @@ impl CliRpcErr {
     }
 }
 
-fn handle_cli_rpc<W: Write>(
+fn handle_cli_rpc(
     vault: &VaultController,
     req: &Value,
     sess: &mut TunnelSession,
-    writer: &mut W,
+    writer: &mut impl CliClient,
     client_pid: Option<u32>,
 ) -> Value {
     let req_id = req.get("id").and_then(Value::as_str).unwrap_or("");
@@ -365,13 +401,13 @@ fn handle_cli_rpc<W: Write>(
     }
 }
 
-fn dispatch_cli_rpc<W: Write>(
+fn dispatch_cli_rpc(
     vault: &VaultController,
     req: &Value,
     req_id: &str,
     op: &str,
     sess: &mut TunnelSession,
-    writer: &mut W,
+    writer: &mut impl CliClient,
     client_pid: Option<u32>,
 ) -> Result<Value, CliRpcErr> {
     if !vault.is_cli_enabled() {
@@ -502,14 +538,16 @@ fn dispatch_cli_rpc<W: Write>(
         ));
     }
 
-    let (tier, req_cap) = classify_op(op, req);
+    let Some((tier, req_cap)) = classify_op(op, req) else {
+        return Err(CliRpcErr::simple("unknown_op", format!("Unknown CLI op '{op}'")));
+    };
 
     if let Some(lease) = &active_lease {
         if !vault.is_unlocked() {
             return Err(CliRpcErr::code("vault_locked"));
         }
         if !lease.capabilities.contains(req_cap) {
-            vault.record_cli_audit(&actor, op, "-", "scope_denied");
+            vault.record_cli_audit(&actor, op, named_item(req), "scope_denied");
             return Err(CliRpcErr::simple(
                 "scope_denied",
                 format!("Agent session does not allow '{req_cap}'"),
@@ -537,60 +575,158 @@ fn dispatch_cli_rpc<W: Write>(
             .enforce_cli_rate_limit(tier, &actor, op)
             .map_err(CliRpcErr::code)?;
         vault.increment_cli_lease_usage(&lease.id);
-    } else {
-        if vault.should_prompt_cli_interactive(tier, op) {
-            let view = build_prompt_view(vault, req, op, tier, client_pid);
-            let prompt_id = view.id.clone();
-            let rx = vault.begin_cli_approval(view).map_err(CliRpcErr::code)?;
+    }
 
-            // Two-phase notification frame while waiting for desktop user approval.
-            let pending_msg = json!({
-                "id": req_id,
-                "pending": true,
-                "state": "awaiting_approval",
-                "timeoutSec": CLI_APPROVAL_TIMEOUT_SECS,
-                "reason": "master_password",
-            });
-            if send_encrypted(writer, sess, &pending_msg).is_err() {
-                vault.cancel_cli_pending(&prompt_id);
-                return Err(CliRpcErr::code("approval_denied"));
-            }
-
-            let outcome = match rx.recv_timeout(Duration::from_secs(CLI_APPROVAL_TIMEOUT_SECS)) {
-                Ok(o) => o,
-                Err(_) => {
-                    vault.cancel_cli_pending(&prompt_id);
-                    vault.record_cli_audit("CLI", op, "-", "timeout");
-                    return Err(CliRpcErr::code("approval_timeout"));
-                }
-            };
-            if !outcome.approved {
-                vault.record_cli_audit("CLI", op, "-", "denied");
-                return Err(CliRpcErr::code("approval_denied"));
-            }
-            if outcome.grant_window && outcome.window_secs > 0 {
-                vault.grant_cli_interactive_window(outcome.window_secs, outcome.allow_plain_read);
-            }
+    // Does not depend on what is stored, so a refusal gives nothing away.
+    let new_item = if op == "save_item" { describe_new(req)? } else { Vec::new() };
+    let scope = vault.effective_cli_scope(active_lease.as_ref());
+    let change = if matches!(op, "update_item" | "archive_item" | "delete_item" | "restore_item") {
+        if !vault.is_unlocked() {
+            return Err(CliRpcErr::simple(
+                "vault_locked",
+                "Unlock Keyfold and run the command again, so that it can show what will change.",
+            ));
         }
+        Some(prepare_change(vault, op, req, None, &scope))
+    } else {
+        None
+    };
+    // An answer that changes nothing still tells what the vault holds, just as a list does.
+    let (asked_tier, asked_cap, asked_op) = match &change {
+        Some(Err(_) | Ok(Prepared::Unchanged(_))) => (CliTier::L0Metadata, "list", "item_list"),
+        _ => (tier, req_cap, op),
+    };
+    // No lease and no authorization window covers a change.
+    let covered = asked_tier != CliTier::L3Write
+        && match &active_lease {
+            Some(lease) => lease.capabilities.contains(asked_cap),
+            None => !vault.should_prompt_cli_interactive(asked_tier, asked_op),
+        };
+    if !covered {
+        let mut view = build_prompt_view(vault, req, asked_op, asked_tier, &scope, client_pid);
+        view.changes = new_item;
+        if let Some(lease) = &active_lease {
+            view.agent_name = Some(lease.name.clone());
+            // A window is for commands without a lease.
+            view.allow_window_option = false;
+        }
+        if let Some(Ok(Prepared::Change(change))) = &change {
+            change.describe(&mut view);
+        }
+        request_approval(vault, view, op, &actor, req_id, sess, writer)?;
+    }
+    if active_lease.is_none() {
         vault
             .enforce_cli_rate_limit(tier, &actor, op)
             .map_err(CliRpcErr::code)?;
         vault.touch_cli_interactive();
     }
 
+    let target = match &change {
+        Some(Ok(Prepared::Change(shown))) => shown.item.title.clone(),
+        _ => named_item(req).to_string(),
+    };
+    let result = carry_out(vault, op, req, change, token, &actor);
+    if tier == CliTier::L3Write && let Err(err) = &result {
+        // The log also names a change that was asked for and not made.
+        vault.record_cli_audit(&actor, op, &target, &err.code);
+    }
+    result
+}
+
+/// Does what was approved, as far as the lease reaches by now.
+fn carry_out(
+    vault: &VaultController,
+    op: &str,
+    req: &Value,
+    change: Option<Result<Prepared, CliRpcErr>>,
+    token: Option<&str>,
+    actor: &str,
+) -> Result<Value, CliRpcErr> {
     if !vault.stay_unlocked(false) {
         return Err(CliRpcErr::code("vault_locked"));
     }
-
-    let scope = vault.effective_cli_scope(active_lease.as_ref());
-    let data = execute_vault_op(vault, op, req, &scope, &actor)?;
+    // A lease can end, and what it covers can change, while the prompt is open.
+    let lease = token.map(|tok| vault.lookup_cli_lease(tok).ok_or_else(|| CliRpcErr::code("session_invalid")));
+    let scope = vault.effective_cli_scope(lease.transpose()?.as_ref());
+    let data = match change {
+        Some(Ok(Prepared::Change(shown))) => apply_change(vault, op, req, &shown, &scope, actor)?,
+        Some(Ok(Prepared::Unchanged(answer))) => {
+            vault.record_cli_audit(actor, op, named_item(req), "unchanged");
+            answer
+        }
+        Some(Err(err)) => return Err(err),
+        None => execute_vault_op(vault, op, req, &scope, actor)?,
+    };
     // An approved command or agent is at work, so its successful reads count as use.
     vault.stay_unlocked(true);
     Ok(data)
 }
 
-fn classify_op(op: &str, req: &Value) -> (CliTier, &'static str) {
-    match op {
+/// Shows a request on the desktop and waits until the user approves it.
+fn request_approval(
+    vault: &VaultController,
+    view: PendingPromptView,
+    op: &str,
+    actor: &str,
+    req_id: &str,
+    sess: &mut TunnelSession,
+    writer: &mut impl CliClient,
+) -> Result<(), CliRpcErr> {
+    let prompt_id = view.id.clone();
+    let target = if view.target_items.is_empty() { "-".to_string() } else { view.target_items.join(", ") };
+    let deadline = Instant::now() + Duration::from_secs(CLI_APPROVAL_TIMEOUT_SECS);
+    let rx = vault.begin_cli_approval(view).map_err(CliRpcErr::code)?;
+
+    // Two-phase notification frame while waiting for desktop user approval.
+    let pending_msg = json!({
+        "id": req_id,
+        "pending": true,
+        "state": "awaiting_approval",
+        "timeoutSec": CLI_APPROVAL_TIMEOUT_SECS,
+        "reason": "master_password",
+    });
+    if send_encrypted(writer, sess, &pending_msg).is_err() {
+        vault.cancel_cli_pending(&prompt_id);
+        vault.record_cli_audit(actor, op, &target, "cancelled");
+        return Err(CliRpcErr::code("approval_denied"));
+    }
+
+    let outcome = loop {
+        match rx.recv_timeout(CLIENT_CHECK_INTERVAL) {
+            Ok(outcome) => break outcome,
+            Err(RecvTimeoutError::Timeout) if !writer.is_connected() => {
+                // The command was interrupted. Its prompt must not stay and block the next one.
+                vault.cancel_cli_pending(&prompt_id);
+                vault.record_cli_audit(actor, op, &target, "cancelled");
+                return Err(CliRpcErr::code("approval_denied"));
+            }
+            Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            Err(RecvTimeoutError::Disconnected) if Instant::now() < deadline => {
+                // Withdrawn by the desktop, for example because the vault was locked.
+                vault.record_cli_audit(actor, op, &target, "cancelled");
+                return Err(CliRpcErr::code("approval_denied"));
+            }
+            Err(_) => {
+                vault.cancel_cli_pending(&prompt_id);
+                vault.record_cli_audit(actor, op, &target, "timeout");
+                return Err(CliRpcErr::code("approval_timeout"));
+            }
+        }
+    };
+    if !outcome.approved {
+        vault.record_cli_audit(actor, op, &target, "denied");
+        return Err(CliRpcErr::code("approval_denied"));
+    }
+    if outcome.grant_window && outcome.window_secs > 0 {
+        vault.grant_cli_interactive_window(outcome.window_secs, outcome.allow_plain_read);
+    }
+    Ok(())
+}
+
+/// What an operation needs. `None` for one that this version does not have.
+fn classify_op(op: &str, req: &Value) -> Option<(CliTier, &'static str)> {
+    Some(match op {
         "vault_list" | "item_list" => (CliTier::L0Metadata, "list"),
         "item_get" => {
             if req.get("reveal").and_then(Value::as_bool) == Some(true) {
@@ -606,8 +742,59 @@ fn classify_op(op: &str, req: &Value) -> (CliTier, &'static str) {
         },
         "totp" => (CliTier::L2SecretRead, "totp"),
         "create_session" => (CliTier::L2SecretRead, "admin"),
-        "save_item" => (CliTier::L3Write, "write"),
-        _ => (CliTier::L2SecretRead, "unknown"),
+        "save_item" | "update_item" | "archive_item" | "delete_item" | "restore_item" => (CliTier::L3Write, "write"),
+        _ => return None,
+    })
+}
+
+fn prompt_title(op: &str, req: &Value) -> &'static str {
+    match (op, req.get("purpose").and_then(Value::as_str)) {
+        ("resolve_refs", Some("run")) => "cli.promptRunTitle",
+        ("resolve_refs", Some("inject")) => "cli.promptInjectTitle",
+        ("resolve_refs", _) => "cli.promptReadTitle",
+        ("item_get", _) if req.get("reveal").and_then(Value::as_bool) == Some(true) => "cli.promptReadTitle",
+        ("totp", _) => "cli.promptTotpTitle",
+        ("create_session", _) => "cli.promptSessionTitle",
+        ("save_item", _) => "cli.promptSaveTitle",
+        ("update_item", _) => "cli.promptEditTitle",
+        ("archive_item", _) => "cli.promptArchiveTitle",
+        ("delete_item", _) => "cli.promptDeleteTitle",
+        ("restore_item", _) => "cli.promptRestoreTitle",
+        _ => "cli.promptListTitle",
+    }
+}
+
+/// Names what a request asks for as the user knows it. A caller can use IDs, which tell the user
+/// nothing. Whatever is not found, or cannot be while the vault is locked, stays as typed.
+struct KnownNames<'a> {
+    snap: Option<VaultSnapshot>,
+    scope: &'a CliScope,
+}
+
+impl KnownNames<'_> {
+    fn vaults(&self) -> &[VaultRecord] {
+        self.snap.as_ref().map_or(&[], |snap| &snap.vaults)
+    }
+
+    fn vault(&self, typed: &str) -> String {
+        resolve_vault(self.vaults(), typed, self.scope).map_or_else(|_| typed.to_string(), |vault| vault.name.clone())
+    }
+
+    /// The vault and the item. An ID can stand for one of several items of the same name, so the
+    /// account comes with it.
+    fn item(&self, typed: &str, vault: &str) -> (String, String) {
+        let found = self.snap.as_ref()
+            .and_then(|snap| find_item(snap, &[ItemState::Active], typed, Some(vault), self.scope).ok());
+        let Some(item) = found else {
+            return (self.vault(vault), typed.to_string());
+        };
+        let account = item.subtitle_text();
+        let name = if item.title.eq_ignore_ascii_case(typed.trim()) || account.is_empty() || account == item.title {
+            item.title.clone()
+        } else {
+            format!("{} · {account}", item.title)
+        };
+        (self.vault(&item.vault_id), name)
     }
 }
 
@@ -616,6 +803,7 @@ fn build_prompt_view(
     req: &Value,
     op: &str,
     tier: CliTier,
+    scope: &CliScope,
     client_pid: Option<u32>,
 ) -> PendingPromptView {
     let ctx = req.get("clientContext");
@@ -634,80 +822,66 @@ fn build_prompt_view(
         .get("command")
         .and_then(Value::as_str)
         .or_else(|| ctx.and_then(|c| c.get("command")).and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
+        // No other request starts a command, so there the text could only mislead.
+        .filter(|s| !s.is_empty() && op == "resolve_refs" && text(req, "purpose") == "run")
         .map(String::from);
 
-    let mut target_vaults = Vec::new();
-    let mut target_items = Vec::new();
+    let known = KnownNames { snap: vault.snapshot().ok().filter(|snap| snap.is_unlocked), scope };
+    let list = |key: &str| req.get(key).and_then(Value::as_array).into_iter().flatten();
+    let mut target_vaults: Vec<String> = Vec::new();
+    let mut target_items: Vec<String> = Vec::new();
+    let add = |texts: &mut Vec<String>, text: String| {
+        if !text.is_empty() && !texts.contains(&text) {
+            texts.push(text);
+        }
+    };
 
     if op == "resolve_refs" {
-        if let Some(arr) = req.get("refs").and_then(Value::as_array) {
-            for r in arr {
-                if let Some(raw) = r.as_str()
-                    && let Ok(parsed) = CliSecretRef::parse(raw)
-                {
-                    if !target_vaults.contains(&parsed.vault) {
-                        target_vaults.push(parsed.vault);
-                    }
-                    let label = format!("{} · {}", parsed.item, parsed.field);
-                    if !target_items.contains(&label) {
-                        target_items.push(label);
-                    }
-                }
-            }
+        for parsed in list("refs").filter_map(Value::as_str).filter_map(|raw| CliSecretRef::parse(raw).ok()) {
+            let (vault, item) = known.item(&parsed.item, &parsed.vault);
+            add(&mut target_vaults, vault);
+            add(&mut target_items, format!("{item} · {}", parsed.field));
         }
-        if let Some(arr) = req.get("itemEnvs").and_then(Value::as_array) {
-            for ie in arr {
-                if let Some(v) = ie.get("vault").and_then(Value::as_str).filter(|s| !s.is_empty())
-                    && !target_vaults.iter().any(|x| x == v)
-                {
-                    target_vaults.push(v.to_string());
-                }
-                if let Some(it) = ie.get("item").and_then(Value::as_str).filter(|s| !s.is_empty())
-                    && !target_items.iter().any(|x| x == it)
-                {
-                    target_items.push(it.to_string());
-                }
-            }
+        for env in list("itemEnvs") {
+            let (vault, item) = known.item(text(env, "item"), text(env, "vault"));
+            add(&mut target_vaults, vault);
+            add(&mut target_items, item);
         }
     } else if op == "create_session" {
-        if let Some(arr) = req.get("vaults").and_then(Value::as_array) {
-            target_vaults = arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect();
+        for vault in list("vaults").filter_map(Value::as_str) {
+            add(&mut target_vaults, known.vault(vault));
         }
-        if let Some(arr) = req.get("items").and_then(Value::as_array) {
-            target_items = arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect();
+        for item in list("items").filter_map(Value::as_str) {
+            add(&mut target_items, known.item(item, "").1);
+        }
+    } else if op == "save_item" {
+        let home = vault_for_new_item(known.vaults(), req, scope).ok().flatten().map(|vault| vault.name.clone());
+        add(&mut target_vaults, home.unwrap_or_else(|| text(req, "vault").to_string()));
+        add(&mut target_items, text(req, "title").to_string());
+    } else if text(req, "item").is_empty() && text(req, "vault").is_empty() {
+        for vault in known.vaults().iter().filter(|vault| scope.allows_vault(&vault.id)) {
+            add(&mut target_vaults, vault.name.clone());
         }
     } else {
-        if let Some(v) = req.get("vault").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            target_vaults.push(v.to_string());
-        }
-        if let Some(it) = req
-            .get("item")
-            .or_else(|| req.get("title"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            target_items.push(it.to_string());
-        }
+        let (vault, item) = known.item(text(req, "item"), text(req, "vault"));
+        add(&mut target_vaults, vault);
+        add(&mut target_items, item);
     }
 
+    // Another request can carry these too, where they mean nothing and only take up the prompt.
+    let session = (op == "create_session").then(|| requested_session(req));
     let default_window = vault.cli_auth_window_secs();
-    let allow_window_option = op != "create_session" && tier != CliTier::L3Write && default_window > 0;
+    let allow_window_option = session.is_none() && tier != CliTier::L3Write && default_window > 0;
 
     PendingPromptView {
         id: Uuid::new_v4().to_string(),
         tier,
         op: op.to_string(),
+        title_key: prompt_title(op, req),
         target_vaults,
         target_items,
+        changes: Vec::new(),
+        agent_name: None,
         command_preview,
         client_cwd: cwd,
         terminal_hint: hint,
@@ -715,17 +889,39 @@ fn build_prompt_view(
         is_vault_locked: !vault.is_unlocked(),
         allow_window_option,
         default_window_secs: default_window,
-        proposed_session_name: if op == "create_session" {
-            req.get("name").and_then(Value::as_str).map(String::from)
-        } else {
-            None
-        },
-        proposed_capabilities: req
-            .get("allow")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-            .unwrap_or_default(),
-        proposed_ttl_secs: req.get("ttlSec").and_then(Value::as_u64),
+        proposed_session_name: session.as_ref().map(|s| s.name.clone()),
+        proposed_ttl_secs: session.as_ref().map(|s| s.ttl_secs),
+        proposed_capabilities: session.into_iter().flat_map(|s| s.capabilities).collect(),
+    }
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The item that a request is about, as the caller names it. For the audit log.
+fn named_item(req: &Value) -> &str {
+    ["item", "title"].map(|key| text(req, key)).into_iter().find(|name| !name.is_empty()).unwrap_or("-")
+}
+
+/// What a request for an Agent lease comes to. The prompt shows exactly what is granted.
+struct RequestedSession {
+    name: String,
+    capabilities: BTreeSet<String>,
+    ttl_secs: u64,
+}
+
+fn requested_session(req: &Value) -> RequestedSession {
+    const CAPABILITIES: [&str; 6] = ["list", "run", "read", "inject", "totp", "write"];
+    let name = text(req, "name").trim();
+    let asked = req.get("allow").and_then(Value::as_array).map_or_else(
+        || vec!["list".to_string(), "run".to_string()],
+        |list| list.iter().filter_map(Value::as_str).map(|cap| cap.trim().to_ascii_lowercase()).collect(),
+    );
+    RequestedSession {
+        name: if name.is_empty() { "Agent Session" } else { name }.to_string(),
+        capabilities: asked.into_iter().filter(|cap| CAPABILITIES.contains(&cap.as_str())).collect(),
+        ttl_secs: req.get("ttlSec").and_then(Value::as_u64).unwrap_or(1800).clamp(60, 86_400),
     }
 }
 
@@ -743,11 +939,7 @@ fn execute_vault_op(
         return Err(CliRpcErr::code("vault_locked"));
     }
 
-    let vault_names: BTreeMap<&str, &str> = snap
-        .vaults
-        .iter()
-        .map(|v| (v.id.as_str(), v.name.as_str()))
-        .collect();
+    let vault_names = vault_names(&snap.vaults);
 
     match op {
         "vault_list" => {
@@ -781,6 +973,13 @@ fn execute_vault_op(
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != "all")
                 .map(|s| VaultItemKind::from_raw(Some(s)));
+            let state = match req.get("state").and_then(Value::as_str) {
+                None => ItemState::Active,
+                Some(raw) => ItemState::ALL
+                    .into_iter()
+                    .find(|s| s.as_str() == raw)
+                    .ok_or_else(|| CliRpcErr::simple("invalid_request", "Unknown item state"))?,
+            };
             let query = req
                 .get("query")
                 .and_then(Value::as_str)
@@ -788,9 +987,7 @@ fn execute_vault_op(
                 .trim()
                 .to_ascii_lowercase();
 
-            let matched: Vec<Value> = snap
-                .items
-                .iter()
+            let matched: Vec<Value> = items_in(&snap, &[state])
                 .filter(|item| scope.allows_item(&item.vault_id, &item.id))
                 .filter(|item| vault_filter.as_deref().is_none_or(|vf| item.vault_id == vf))
                 .filter(|item| kind_filter.is_none_or(|kf| item.item_kind == kf))
@@ -811,13 +1008,13 @@ fn execute_vault_op(
                 .map(|item| item_summary_json(item, &vault_names))
                 .collect();
             vault.record_cli_audit(actor, op, &format!("{} items", matched.len()), "ok");
-            Ok(json!({ "items": matched }))
+            Ok(json!({ "items": matched, "state": state.as_str() }))
         }
         "item_get" => {
             let reveal = req.get("reveal").and_then(Value::as_bool).unwrap_or(false);
             let ident = req.get("item").and_then(Value::as_str).unwrap_or("");
             let v_ident = req.get("vault").and_then(Value::as_str);
-            let item = resolve_item(&snap.vaults, &snap.items, ident, v_ident, scope)?;
+            let item = find_item(&snap, &[ItemState::Active], ident, v_ident, scope)?;
             if reveal {
                 vault.mark_account_used(&item.id);
             }
@@ -832,7 +1029,7 @@ fn execute_vault_op(
         "totp" => {
             let ident = req.get("item").and_then(Value::as_str).unwrap_or("");
             let v_ident = req.get("vault").and_then(Value::as_str);
-            let item = resolve_item(&snap.vaults, &snap.items, ident, v_ident, scope)?;
+            let item = find_item(&snap, &[ItemState::Active], ident, v_ident, scope)?;
             let secret = item
                 .primary_totp_secret()
                 .ok_or_else(|| CliRpcErr::simple("field_not_found", "Item has no TOTP configured"))?;
@@ -871,9 +1068,9 @@ fn execute_vault_op(
                     .ok_or_else(|| CliRpcErr::code("invalid_reference"))?;
                 let parsed = CliSecretRef::parse(raw).map_err(CliRpcErr::code)?;
                 let target_vault = resolve_vault(&snap.vaults, &parsed.vault, scope)?;
-                let item = resolve_item(
-                    &snap.vaults,
-                    &snap.items,
+                let item = find_item(
+                    &snap,
+                    &[ItemState::Active],
                     &parsed.item,
                     Some(&target_vault.id),
                     scope,
@@ -891,7 +1088,7 @@ fn execute_vault_op(
             for spec in &raw_item_envs {
                 let ident = spec.get("item").and_then(Value::as_str).unwrap_or("");
                 let v_ident = spec.get("vault").and_then(Value::as_str);
-                let item = resolve_item(&snap.vaults, &snap.items, ident, v_ident, scope)?;
+                let item = find_item(&snap, &[ItemState::Active], ident, v_ident, scope)?;
                 for (k, v) in build_item_env_map(item) {
                     env_out.insert(k, json!(v));
                 }
@@ -915,21 +1112,7 @@ fn execute_vault_op(
             }))
         }
         "save_item" => {
-            let target_vault_id = match req
-                .get("vault")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(ident) => Some(resolve_vault(&snap.vaults, ident, scope)?.id.clone()),
-                None => snap
-                    .vaults
-                    .iter()
-                    .filter(|v| scope.allows_vault(&v.id))
-                    .find(|v| v.is_default)
-                    .or_else(|| snap.vaults.iter().find(|v| scope.allows_vault(&v.id)))
-                    .map(|v| v.id.clone()),
-            };
+            let target_vault_id = vault_for_new_item(&snap.vaults, req, scope)?.map(|v| v.id.clone());
             let mut dm_map = BTreeMap::new();
             if let Some(obj) = req.get("devMeta").and_then(Value::as_object) {
                 for (k, v) in obj {
@@ -938,15 +1121,7 @@ fn execute_vault_op(
                     }
                 }
             }
-            let req_domains: Option<Vec<String>> = req
-                .get("domains")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                });
+            let domains = req.get("domains").and_then(Value::as_array).filter(|list| !list.is_empty());
             let item_kind = VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str));
             let dev_meta = DevCredentialMeta::from_string_map(&dm_map);
             let input = SaveItemInput {
@@ -955,7 +1130,7 @@ fn execute_vault_op(
                 item_kind,
                 title: req.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
                 domain: req.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
-                domains: req_domains,
+                domains: domains.map(|list| list.iter().filter_map(Value::as_str).map(String::from).collect()),
                 username: req.get("username").and_then(Value::as_str).unwrap_or("").to_string(),
                 password: req.get("password").and_then(Value::as_str).unwrap_or("").to_string(),
                 totp_secret: String::new(),
@@ -973,14 +1148,7 @@ fn execute_vault_op(
             }))
         }
         "create_session" => {
-            let name = req
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Agent Session")
-                .to_string();
-
+            let RequestedSession { name, capabilities: caps, ttl_secs: ttl } = requested_session(req);
             let raw_vaults = req
                 .get("vaults")
                 .and_then(Value::as_array)
@@ -1012,7 +1180,7 @@ fn execute_vault_op(
                 for it in &raw_items {
                     if let Some(ident) = it.as_str() {
                         set.insert(
-                            resolve_item(&snap.vaults, &snap.items, ident, None, &item_scope)?
+                            find_item(&snap, &[ItemState::Active], ident, None, &item_scope)?
                                 .id
                                 .clone(),
                         );
@@ -1023,22 +1191,6 @@ fn execute_vault_op(
                 None
             };
 
-            let valid_caps = ["list", "run", "read", "inject", "totp", "write"];
-            let caps: BTreeSet<String> = req
-                .get("allow")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(|s| s.trim().to_ascii_lowercase())
-                        .filter(|s| valid_caps.contains(&s.as_str()))
-                        .collect()
-                })
-                .unwrap_or_else(|| {
-                    ["list".to_string(), "run".to_string()]
-                        .into_iter()
-                        .collect()
-                });
             if caps.is_empty() {
                 return Err(CliRpcErr::simple(
                     "invalid_request",
@@ -1057,12 +1209,6 @@ fn execute_vault_op(
                         .collect()
                 })
                 .unwrap_or_default();
-            let ttl = req
-                .get("ttlSec")
-                .and_then(Value::as_u64)
-                .unwrap_or(1800)
-                .clamp(60, 86_400);
-
             let (token, lease) = vault
                 .create_cli_lease(name.clone(), scoped_vaults, scoped_items, caps, cmds, ttl)
                 .map_err(|e| CliRpcErr::simple("save_failed", e))?;
@@ -1080,6 +1226,250 @@ fn execute_vault_op(
         }
         _ => Err(CliRpcErr::simple("unknown_op", format!("Unknown CLI op '{op}'"))),
     }
+}
+
+/// Where an item is, as requests and replies name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemState {
+    Active,
+    Archived,
+    Deleted,
+}
+
+impl ItemState {
+    const ALL: [Self; 3] = [Self::Active, Self::Archived, Self::Deleted];
+
+    fn of(item: &LoginItem) -> Self {
+        if item.is_deleted {
+            Self::Deleted
+        } else if item.is_archived {
+            Self::Archived
+        } else {
+            Self::Active
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Archived => "archived",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+fn items_in<'a>(snap: &'a VaultSnapshot, states: &[ItemState]) -> impl Iterator<Item = &'a LoginItem> + Clone {
+    snap.items
+        .iter()
+        .chain(&snap.archived_items)
+        .chain(&snap.deleted_items)
+        .filter(|item| states.contains(&ItemState::of(item)))
+}
+
+/// What a request to change an item comes to before anyone has approved it.
+enum Prepared {
+    /// The item already is as requested. Holds the answer.
+    Unchanged(Value),
+    Change(Box<ItemChange>),
+}
+
+struct ItemChange {
+    /// The version of the item that the prompt describes.
+    item: LoginItem,
+    vault_name: String,
+    edit: Option<ItemEditPlan>,
+}
+
+impl ItemChange {
+    fn describe(&self, view: &mut PendingPromptView) {
+        view.target_vaults = vec![self.vault_name.clone()];
+        view.target_items = vec![self.item.title.clone(), self.item.subtitle_text()];
+        view.target_items.retain(|text| !text.is_empty());
+        view.target_items.dedup();
+        view.changes = self.edit.iter().flat_map(ItemEditPlan::to_approve).map(shown_change).collect();
+    }
+
+    fn changed(&self) -> Vec<&'static str> {
+        let edit = self.edit.iter().flat_map(|plan| &plan.changes);
+        edit.filter(|change| change.differs).map(|change| change.field.key()).collect()
+    }
+}
+
+fn shown_change(change: &FieldChange) -> Value {
+    serde_json::from_str(&change.to_json().to_json_string()).unwrap_or_default()
+}
+
+/// The fields of a new item for the prompt, or why the request cannot be put to the user.
+fn describe_new(req: &Value) -> Result<Vec<Value>, CliRpcErr> {
+    let request = keyfold_migration::json::parse_json(&req.to_string())
+        .ok_or_else(|| CliRpcErr::simple("invalid_request", "Malformed request"))?;
+    describe_new_item(&request)
+        .map(|changes| changes.iter().map(shown_change).collect())
+        .map_err(|refused| CliRpcErr::simple(refused.code, refused.detail))
+}
+
+/// Finds the item to change and works out what would be saved. `id` replaces the name in the
+/// request once the item is known.
+fn prepare_change(
+    vault: &VaultController,
+    op: &str,
+    req: &Value,
+    id: Option<&str>,
+    scope: &CliScope,
+) -> Result<Prepared, CliRpcErr> {
+    let snap = vault.snapshot().map_err(|e| CliRpcErr::simple("internal_error", e))?;
+    if !snap.is_unlocked {
+        return Err(CliRpcErr::code("vault_locked"));
+    }
+    let states: &[ItemState] = match op {
+        "delete_item" => &[ItemState::Active, ItemState::Archived],
+        "restore_item" => &[ItemState::Archived, ItemState::Deleted],
+        _ => &[ItemState::Active],
+    };
+    let named = |key: &str| req.get(key).and_then(Value::as_str);
+    let (ident, vault_ident) = id.map_or_else(|| (named("item").unwrap_or(""), named("vault")), |id| (id, None));
+    let item = find_item(&snap, states, ident, vault_ident, scope)?;
+    let edit = if op == "update_item" { Some(plan_edit(item, req)?) } else { None };
+    // An edit continues the version it shows and leaves the conflict to the user. These settle it.
+    if edit.is_none() && snap.conflicts.iter().any(|conflict| conflict.id == item.id) {
+        return Err(CliRpcErr::simple(
+            "desktop_only",
+            format!("'{}' has versions from several devices that conflict; choose one in the Keyfold app first", item.title),
+        ));
+    }
+    if edit.as_ref().is_some_and(|plan| plan.to_approve().is_empty()) {
+        let summary = item_summary_json(item, &vault_names(&snap.vaults));
+        return Ok(Prepared::Unchanged(json!({ "saved": false, "changed": [], "item": summary })));
+    }
+    let home = snap.vaults.iter().find(|v| v.id == item.vault_id);
+    let vault_name = home.map(|v| v.name.clone()).unwrap_or_default();
+    Ok(Prepared::Change(Box::new(ItemChange { item: item.clone(), vault_name, edit })))
+}
+
+fn plan_edit(item: &LoginItem, req: &Value) -> Result<ItemEditPlan, CliRpcErr> {
+    let request = json!({ "set": req.get("set"), "clear": req.get("clear") }).to_string();
+    let request = keyfold_migration::json::parse_json(&request)
+        .ok_or_else(|| CliRpcErr::simple("invalid_request", "Malformed edit request"))?;
+    let field_ids: Vec<&str> = item.sections.iter().flat_map(|s| &s.fields).map(|f| f.id.as_str()).collect();
+    ItemEdit::from_json(&request)
+        .and_then(|edit| plan_item_edit(item.item_kind.as_str(), &editable(item), &field_ids, &edit))
+        .map_err(|refused| CliRpcErr::simple(refused.code, refused.detail))
+}
+
+fn editable(item: &LoginItem) -> EditableItem {
+    let mut out = EditableItem::default();
+    out.title.clone_from(&item.title);
+    out.domains.clone_from(&item.domains);
+    out.username.clone_from(&item.username);
+    out.password.clone_from(&item.password);
+    out.notes.clone_from(&item.notes);
+    out.env_prefix.clone_from(&item.dev_meta.env_prefix);
+    out.provider.clone_from(&item.dev_meta.provider);
+    out.endpoint.clone_from(&item.dev_meta.endpoint);
+    out.host.clone_from(&item.dev_meta.host);
+    out.port.clone_from(&item.dev_meta.port);
+    out.db_engine.clone_from(&item.dev_meta.db_engine);
+    out.database_name.clone_from(&item.dev_meta.database_name);
+    out
+}
+
+/// The item with the edited values. Everything that an edit cannot name stays as it is.
+fn edited_item(item: &LoginItem, edit: &EditableItem) -> LoginItem {
+    let mut out = item.clone();
+    out.sections.extend(displaced_address_section(item, &edit.host));
+    out.title.clone_from(&edit.title);
+    out.domains.clone_from(&edit.domains);
+    out.username.clone_from(&edit.username);
+    out.password.clone_from(&edit.password);
+    out.notes.clone_from(&edit.notes);
+    out.dev_meta.env_prefix.clone_from(&edit.env_prefix);
+    out.dev_meta.provider.clone_from(&edit.provider);
+    out.dev_meta.endpoint.clone_from(&edit.endpoint);
+    out.dev_meta.host.clone_from(&edit.host);
+    out.dev_meta.port.clone_from(&edit.port);
+    out.dev_meta.db_engine.clone_from(&edit.db_engine);
+    out.dev_meta.database_name.clone_from(&edit.database_name);
+    out
+}
+
+/// Makes the change that was approved, and only that one: if the item is no longer the version
+/// that the prompt described, nothing is written.
+fn apply_change(
+    vault: &VaultController,
+    op: &str,
+    req: &Value,
+    shown: &ItemChange,
+    scope: &CliScope,
+    actor: &str,
+) -> Result<Value, CliRpcErr> {
+    let failed = |error: String| {
+        if error == ITEM_CHANGED { CliRpcErr::code(ITEM_CHANGED) } else { CliRpcErr::simple("save_failed", error) }
+    };
+    vault.refresh_from_disk_if_changed_strict().map_err(failed)?;
+    let current = match prepare_change(vault, op, req, Some(&shown.item.id), scope) {
+        // An item whose vault is deleted moves to the default one and remains the same revision.
+        Ok(Prepared::Change(now))
+            if now.item.revision_id_base64 == shown.item.revision_id_base64
+                && now.item.vault_id == shown.item.vault_id => now,
+        Err(err) if matches!(err.code.as_str(), "scope_denied" | "vault_locked" | "internal_error") => return Err(err),
+        _ => return Err(CliRpcErr::code(ITEM_CHANGED)),
+    };
+
+    let id = current.item.id.as_str();
+    let (seen, now) = (Some(&current.item), now_unix_ms());
+    let changed = current.changed();
+    match &current.edit {
+        Some(plan) if plan.differs() => {
+            vault
+                .update_item_atomically_for_session(id, None, false, |latest| {
+                    if latest.revision_id_base64 != current.item.revision_id_base64 {
+                        return Err(ITEM_CHANGED.to_string());
+                    }
+                    Ok(edited_item(latest, &plan.item))
+                })
+                .map_err(failed)?;
+        }
+        Some(_) => {}
+        None => match op {
+            "archive_item" => vault.archive_version_at(id, seen, now).map(drop),
+            "delete_item" => vault.delete_version_at(id, seen, now),
+            _ if current.item.is_deleted => vault.restore_deleted_version_at(id, seen, now).map(drop),
+            _ => vault.unarchive_version_at(id, seen, now).map(drop),
+        }
+        .map_err(failed)?,
+    }
+
+    let snap = vault.snapshot().map_err(|e| CliRpcErr::simple("internal_error", e))?;
+    let item = items_in(&snap, &ItemState::ALL).find(|i| i.id == id).unwrap_or(&current.item);
+    let summary = item_summary_json(item, &vault_names(&snap.vaults));
+    if current.edit.is_none() {
+        vault.record_cli_audit(actor, op, &item.title, "ok");
+        return Ok(json!({ "item": summary }));
+    }
+    if changed.is_empty() {
+        vault.record_cli_audit(actor, op, &item.title, "unchanged");
+    } else {
+        vault.record_cli_audit(actor, op, &format!("{}: {}", item.title, changed.join(", ")), "ok");
+    }
+    Ok(json!({ "saved": !changed.is_empty(), "changed": changed, "item": summary }))
+}
+
+/// The vault for a new item: the one that is named, or else the usual one within reach. `None` if
+/// the identity has no vault yet, in which case saving the item creates one.
+fn vault_for_new_item<'a>(
+    vaults: &'a [VaultRecord],
+    req: &Value,
+    scope: &CliScope,
+) -> Result<Option<&'a VaultRecord>, CliRpcErr> {
+    if let Some(ident) = req.get("vault").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        return resolve_vault(vaults, ident, scope).map(Some);
+    }
+    let within_reach = || vaults.iter().filter(|v| scope.allows_vault(&v.id));
+    let vault = within_reach().find(|v| v.is_default).or_else(|| within_reach().next());
+    if vault.is_none() && !(vaults.is_empty() && scope.allowed_vault_ids.is_none()) {
+        return Err(CliRpcErr::simple("scope_denied", "No vault is within the allowed CLI scope"));
+    }
+    Ok(vault)
 }
 
 fn resolve_vault<'a>(
@@ -1135,9 +1525,39 @@ fn resolve_vault<'a>(
     ))
 }
 
+/// Finds the item that `ident` names among those in `states`.
+fn find_item<'a>(
+    snap: &'a VaultSnapshot,
+    states: &[ItemState],
+    ident: &str,
+    vault_ident: Option<&str>,
+    scope: &CliScope,
+) -> Result<&'a LoginItem, CliRpcErr> {
+    let found = resolve_item(&snap.vaults, items_in(snap, states), ident, vault_ident, scope);
+    if !matches!(&found, Err(err) if err.code == "item_not_found") {
+        return found;
+    }
+    let others: Vec<ItemState> = ItemState::ALL.into_iter().filter(|s| !states.contains(s)).collect();
+    let Ok(item) = resolve_item(&snap.vaults, items_in(snap, &others), ident, vault_ident, scope) else {
+        return found;
+    };
+    let place = match ItemState::of(item) {
+        ItemState::Active => return Err(CliRpcErr::simple(
+            "item_not_found",
+            format!("'{}' is neither archived nor deleted", item.title),
+        )),
+        ItemState::Archived => "archived",
+        ItemState::Deleted => "in Recently Deleted",
+    };
+    Err(CliRpcErr::simple(
+        "item_not_found",
+        format!("'{}' is {place}. To bring it back: kfold item restore {}", item.title, item.id),
+    ))
+}
+
 fn resolve_item<'a>(
     vaults: &[VaultRecord],
-    items: &'a [LoginItem],
+    items: impl Iterator<Item = &'a LoginItem> + Clone,
     ident: &str,
     vault_ident: Option<&str>,
     scope: &CliScope,
@@ -1150,22 +1570,19 @@ fn resolve_item<'a>(
         Some(vi) => Some(resolve_vault(vaults, vi, scope)?.id.clone()),
         None => None,
     };
-    let visible: Vec<&LoginItem> = items
-        .iter()
-        .filter(|i| scope.allows_item(&i.vault_id, &i.id))
-        .filter(|i| target_vault_id.as_deref().is_none_or(|tv| i.vault_id == tv))
-        .collect();
+    let items = items.filter(|i| target_vault_id.as_deref().is_none_or(|tv| i.vault_id == tv));
+    let visible: Vec<&LoginItem> = items.clone().filter(|i| scope.allows_item(&i.vault_id, &i.id)).collect();
 
     if let Some(exact) = visible.iter().find(|i| i.id.eq_ignore_ascii_case(needle)) {
         return Ok(exact);
     }
-    if items.iter().any(|i| i.id.eq_ignore_ascii_case(needle)) {
+    if items.clone().any(|i| i.id.eq_ignore_ascii_case(needle)) {
         return Err(CliRpcErr::simple(
             "scope_denied",
             "Item is outside allowed CLI scope",
         ));
     }
-    let matches: Vec<&LoginItem> = visible
+    let matches: Vec<&'a LoginItem> = visible
         .into_iter()
         .filter(|i| i.title.eq_ignore_ascii_case(needle))
         .collect();
@@ -1183,7 +1600,7 @@ fn resolve_item<'a>(
                     .find(|v| v.id == i.vault_id)
                     .map(|v| v.name.as_str())
                     .unwrap_or("");
-                json!({ "id": i.id, "title": i.title, "vaultName": vn })
+                json!({ "id": i.id, "title": i.title, "vaultName": vn, "state": ItemState::of(i).as_str() })
             })
             .collect();
         return Err(CliRpcErr::ambiguous(
@@ -1191,7 +1608,7 @@ fn resolve_item<'a>(
             cands,
         ));
     }
-    if items.iter().any(|i| i.title.eq_ignore_ascii_case(needle)) {
+    if items.clone().any(|i| i.title.eq_ignore_ascii_case(needle)) {
         return Err(CliRpcErr::simple(
             "scope_denied",
             format!("Item '{needle}' is outside allowed CLI scope"),
@@ -1399,8 +1816,13 @@ fn build_item_env_map(item: &LoginItem) -> BTreeMap<String, String> {
     env
 }
 
+fn vault_names(vaults: &[VaultRecord]) -> BTreeMap<&str, &str> {
+    vaults.iter().map(|v| (v.id.as_str(), v.name.as_str())).collect()
+}
+
 fn item_summary_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>) -> Value {
-    json!({
+    let state = ItemState::of(item);
+    let mut summary = json!({
         "id": item.id,
         "vaultId": item.vault_id,
         "vaultName": vault_names.get(item.vault_id.as_str()).copied().unwrap_or(""),
@@ -1412,7 +1834,35 @@ fn item_summary_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>) -> Va
         "subtitle": item.subtitle_text(),
         "hasTotp": item.primary_totp_secret().is_some(),
         "updatedAtMs": item.updated_at_ms,
-    })
+        "state": state.as_str(),
+    });
+    if let Some(obj) = summary.as_object_mut() {
+        match state {
+            ItemState::Active => {}
+            ItemState::Archived => {
+                obj.insert("archivedAtMs".into(), json!(item.archived_at_ms));
+            }
+            ItemState::Deleted => {
+                obj.insert("deletedAtMs".into(), json!(item.deleted_at_ms));
+                obj.insert("daysLeft".into(), json!(item.days_remaining_in_recently_deleted(now_unix_ms())));
+            }
+        }
+    }
+    summary
+}
+
+/// A name inside a `kfold://` reference. Escapes what would cut it short where a reference is
+/// used: in the reference itself, a template, a line of an env file or a quoted shell argument.
+fn ref_segment(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_control() || matches!(c, '%' | '/' | '#' | '{' | '}' | '"' | '\\' | '$' | '`' | '!') {
+            out.push_str(&format!("%{:02X}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal: bool) -> Value {
@@ -1421,11 +1871,9 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
         .copied()
         .unwrap_or(&item.vault_id);
     let make_ref = |field: &str, section: Option<&str>| -> Value {
-        let uri = match section {
-            Some(s) if !s.is_empty() => format!("kfold://{vname}/{}/{s}/{field}", item.title),
-            _ => format!("kfold://{vname}/{}/{field}", item.title),
-        };
-        json!({ "field": field, "uri": uri })
+        let path = [Some(vname), Some(item.title.as_str()), section.filter(|s| !s.is_empty()), Some(field)];
+        let path: Vec<String> = path.into_iter().flatten().map(ref_segment).collect();
+        json!({ "field": field, "uri": format!("kfold://{}", path.join("/")) })
     };
 
     let mut refs = Vec::new();
@@ -1476,11 +1924,11 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
             let secret = matches!(
                 f.field_type,
                 ExtraFieldType::Password | ExtraFieldType::Question | ExtraFieldType::Otp
-            );
+            ) || (f.field_type == ExtraFieldType::Url && url_has_embedded_userinfo(&f.value));
             let val = if f.field_type == ExtraFieldType::Otp {
                 "[OTP]"
             } else if secret && !reveal {
-                "[REDACTED]"
+                REDACTED
             } else {
                 f.value.as_str()
             };
@@ -1494,15 +1942,19 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
         sections_out.push(json!({ "name": sec.name, "fields": fields_out }));
     }
 
+    // An address is kept as it was entered, and can have a password in it.
+    let shown = |address: &str| {
+        if !reveal && url_has_embedded_userinfo(address) { REDACTED.to_string() } else { address.to_string() }
+    };
     let connection = (item.item_kind == VaultItemKind::Database)
         .then(|| item.display_connection());
     let mut dev_meta_val = json!({
         "provider": item.dev_meta.provider,
-        "endpoint": item.dev_meta.endpoint,
+        "endpoint": shown(&item.dev_meta.endpoint),
         "envPrefix": item.dev_meta.env_prefix,
         "expiresAt": item.dev_meta.expires_at,
         "scope": item.dev_meta.scope,
-        "host": connection.as_ref().map_or(&item.dev_meta.host, |(ep, _)| &ep.host),
+        "host": connection.as_ref().map_or_else(|| shown(&item.dev_meta.host), |(ep, _)| ep.host.clone()),
         "port": connection.as_ref().map_or(&item.dev_meta.port, |(ep, _)| &ep.port),
         "sshPublicKey": item.dev_meta.ssh_public_key,
         "jumpHost": item.dev_meta.jump_host,
@@ -1526,32 +1978,23 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
     } else if reveal {
         item.password.as_str()
     } else {
-        "[REDACTED]"
+        REDACTED
     };
-    let notes = if item.item_kind == VaultItemKind::SecureNote && !reveal && !item.notes.is_empty() {
-        "[REDACTED]"
-    } else {
-        item.notes.as_str()
-    };
+    // People keep recovery codes and the like in the notes of any item.
+    let notes = if !reveal && !item.notes.is_empty() { REDACTED } else { item.notes.as_str() };
 
-    json!({
-        "id": item.id,
-        "vaultId": item.vault_id,
-        "vaultName": vname,
-        "itemKind": item.item_kind.as_str(),
-        "title": item.title,
-        "domain": item.primary_domain(),
-        "domains": item.domains,
-        "username": item.username,
-        "password": pw,
-        "notes": notes,
-        "subtitle": item.subtitle_text(),
-        "hasTotp": item.primary_totp_secret().is_some(),
-        "devMeta": dev_meta_val,
-        "sections": sections_out,
-        "references": refs,
-        "revealed": reveal,
-    })
+    let mut detail = item_summary_json(item, vault_names);
+    if let Some(obj) = detail.as_object_mut() {
+        obj.extend([
+            ("password".into(), json!(pw)),
+            ("notes".into(), json!(notes)),
+            ("devMeta".into(), dev_meta_val),
+            ("sections".into(), json!(sections_out)),
+            ("references".into(), json!(refs)),
+            ("revealed".into(), json!(reveal)),
+        ]);
+    }
+    detail
 }
 
 fn send_encrypted<W: Write>(
@@ -1666,6 +2109,882 @@ mod tests {
         assert!(!vault.is_unlocked());
         drop(vault);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const PASSWORD: &str = "win-cli-write-pw-2026!";
+
+    impl CliClient for Vec<u8> {
+        fn is_connected(&self) -> bool {
+            true
+        }
+    }
+
+    /// A desktop app with the CLI turned on, and a client that is connected to it.
+    struct Host {
+        vault: Arc<VaultController>,
+        session: TunnelSession,
+        dir: std::path::PathBuf,
+    }
+
+    impl Drop for Host {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("kf-cli-write-{}", Uuid::new_v4()));
+            let vault = VaultController::open(dir.clone(), None, None).unwrap();
+            vault.create_identity("CLI", crate::models::IdentityGlyph::User, PASSWORD).unwrap();
+            vault.update_cli_settings(crate::cli_access::CliSettings { enabled: true, ..Default::default() }).unwrap();
+            let hello = keyfold_native_host::tunnel::PendingClientHandshake::initiate_cli().unwrap();
+            let session = TunnelSession::accept_cli_handshake(&hello.client_epk_b64, &hello.client_nonce_b64)
+                .unwrap().session;
+            Self { vault, session, dir }
+        }
+
+        /// Sends a request that must not open a prompt.
+        fn call(&mut self, op: &str, params: Value) -> Result<Value, CliRpcErr> {
+            let (prompt, result) = self.send(op, params, |_, _| false);
+            assert!(prompt.is_null(), "{op} asked for approval: {prompt}");
+            result
+        }
+
+        /// Sends a request and answers the prompt that it opens.
+        fn ask(
+            &mut self, op: &str, params: Value, answer: impl FnOnce(&VaultController, &Value) -> bool + Send,
+        ) -> (Value, Result<Value, CliRpcErr>) {
+            let (prompt, result) = self.send(op, params, answer);
+            assert!(!prompt.is_null(), "{op} did not ask for approval");
+            (prompt, result)
+        }
+
+        fn send(
+            &mut self, op: &str, mut params: Value, answer: impl FnOnce(&VaultController, &Value) -> bool + Send,
+        ) -> (Value, Result<Value, CliRpcErr>) {
+            params["op"] = json!(op);
+            let done = AtomicBool::new(false);
+            let (vault, session) = (&self.vault, &mut self.session);
+            thread::scope(|scope| {
+                let user = scope.spawn(|| {
+                    while !done.load(Ordering::SeqCst) {
+                        let prompt = vault.cli_status().unwrap()["pending"].take();
+                        if !prompt.is_null() {
+                            let allow = answer(vault, &prompt);
+                            let id = prompt["id"].as_str().unwrap();
+                            // The answer may already have closed the prompt.
+                            let _ = vault.decide_cli_approval(id, allow, Some(PASSWORD), false, None, false);
+                            return prompt;
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Value::Null
+                });
+                let result = dispatch_cli_rpc(vault, &params, "1", op, session, &mut Vec::new(), None);
+                done.store(true, Ordering::SeqCst);
+                (user.join().unwrap(), result)
+            })
+        }
+
+        /// Makes changes on another device and then on this one, while neither knows of the other.
+        /// What it returns brings the versions of the other device here.
+        fn meanwhile(
+            &self, there: impl FnOnce(&VaultController), here: impl FnOnce(&VaultController),
+        ) -> Box<dyn FnOnce() + Send> {
+            let (dir, own) = (self.dir.with_extension("other"), self.dir.clone());
+            copy_missing(&own, &dir);
+            let other = VaultController::open(dir.clone(), None, None).unwrap();
+            other.unlock_selected_identity(None, PASSWORD).unwrap();
+            there(&other);
+            here(&self.vault);
+            Box::new(move || {
+                copy_missing(&dir, &own);
+                std::fs::remove_dir_all(dir).unwrap();
+            })
+        }
+
+        fn item(&self, id: &str) -> LoginItem {
+            let snap = self.vault.snapshot().unwrap();
+            items_in(&snap, &ItemState::ALL).find(|i| i.id == id).unwrap().clone()
+        }
+
+        fn last_audit(&self) -> (String, String, String) {
+            let entry = self.vault.cli_status().unwrap()["auditLog"][0].take();
+            let text = |key: &str| entry[key].as_str().unwrap().to_string();
+            (text("actor"), text("targetSummary"), text("outcome"))
+        }
+
+        fn lease(&self, capabilities: &[&str]) -> String {
+            let caps = capabilities.iter().map(ToString::to_string).collect();
+            self.vault.create_cli_lease("bot".into(), None, None, caps, BTreeSet::new(), 3600).unwrap().0
+        }
+
+        /// A login that holds everything an edit cannot name.
+        fn full_login(&self) -> LoginItem {
+            let field = |field_type, label: &str, value: &str| ExtraField {
+                id: Uuid::new_v4().to_string(), field_type, label: label.into(), value: value.into(),
+                region: String::new(), postal: String::new(),
+            };
+            let section = crate::models::FieldSection {
+                id: Uuid::new_v4().to_string(),
+                name: "Recovery".into(),
+                fields: vec![
+                    field(ExtraFieldType::Otp, "Code", "JBSWY3DPEHPK3PXP"),
+                    field(ExtraFieldType::Password, "PIN", "SYNTHETIC-PIN"),
+                ],
+            };
+            let passkey = serde_json::from_value(json!({
+                "credentialId": "c3ludGhldGlj", "rpId": "github.com", "privateKeyPkcs8": "c3ludGhldGlj",
+            })).unwrap();
+            let input = serde_json::from_value(json!({
+                "title": "GitHub", "domains": ["github.com"], "username": "alice",
+                "password": "SYNTHETIC-OLD", "notes": "SYNTHETIC-NOTE", "sections": [section],
+            })).unwrap();
+            self.vault.save_item_with_passkeys(input, Some(vec![passkey])).unwrap()
+        }
+    }
+
+    /// Copies the files that `to` does not have yet.
+    fn copy_missing(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let (from, to) = (entry.path(), to.join(entry.file_name()));
+            if from.is_dir() {
+                copy_missing(&from, &to);
+            } else if !to.exists() {
+                std::fs::copy(from, to).unwrap();
+            }
+        }
+    }
+
+    fn code(result: Result<Value, CliRpcErr>) -> String {
+        result.err().map(|e| e.code).unwrap_or_default()
+    }
+
+    #[test]
+    fn every_editable_field_reaches_the_saved_item_and_nothing_else_changes() {
+        use keyfold_migration::item_edit::ItemField;
+        let host = Host::new();
+        let before = host.full_login();
+        for field in ItemField::ALL {
+            let mut wanted = editable(&before).to_json();
+            let keyfold_migration::json::JsonValue::Object(values) = &mut wanted else { panic!() };
+            let new = if field == ItemField::Domains { json!(["new.example"]) } else { json!("new.example") };
+            values.insert(field.key().into(), keyfold_migration::json::parse_json(&new.to_string()).unwrap());
+            let wanted = EditableItem::from_json(&wanted).unwrap();
+            let after = edited_item(&before, &wanted);
+            assert!(editable(&after) == wanted, "{}", field.key());
+            // Putting the old values back gives the old item, so no other field was touched.
+            assert!(edited_item(&after, &editable(&before)) == before, "{}", field.key());
+        }
+    }
+
+    #[test]
+    fn an_edit_shows_what_changes_and_keeps_what_it_does_not_name() {
+        let mut host = Host::new();
+        let before = host.full_login();
+        let (prompt, reply) = host.ask("update_item", json!({
+            "item": "github", "set": {"username": "alice@corp.example", "password": "SYNTHETIC-NEW"}, "clear": ["notes"],
+        }), |_, _| true);
+        assert_eq!((prompt["tier"].as_str(), prompt["titleKey"].as_str()), (Some("L3"), Some("cli.promptEditTitle")));
+        assert_eq!(prompt["targetItems"], json!(["GitHub", before.subtitle_text()]));
+        assert_eq!(prompt["targetVaults"].as_array().unwrap().len(), 1);
+        assert_eq!(prompt["changes"], json!([
+            {"field": "username", "before": "alice", "after": "alice@corp.example", "secret": false, "cleared": false},
+            {"field": "password", "before": "", "after": "", "secret": true, "cleared": false},
+            {"field": "notes", "before": "", "after": "", "secret": true, "cleared": true},
+        ]));
+        assert_eq!(prompt["allowWindowOption"], false);
+        assert!(!prompt.to_string().contains("SYNTHETIC"));
+        let reply = reply.unwrap_or_else(|e| panic!("{} {:?}", e.code, e.detail));
+        assert_eq!(reply["changed"], json!(["username", "password", "notes"]));
+        assert_eq!(reply["item"]["username"], "alice@corp.example");
+        assert!(!reply.to_string().contains("SYNTHETIC"));
+
+        let after = host.item(&before.id);
+        assert_eq!((after.password.as_str(), after.notes.as_str()), ("SYNTHETIC-NEW", ""));
+        assert!(after.sections == before.sections && after.passkeys == before.passkeys);
+        assert_eq!((&after.title, &after.domains, &after.vault_id), (&before.title, &before.domains, &before.vault_id));
+        assert_eq!(host.last_audit(), ("CLI".into(), "GitHub: username, password, notes".into(), "ok".into()));
+
+        // The same password again is only known to be the same once the user has agreed.
+        let same = json!({"item": before.id, "set": {"password": "SYNTHETIC-NEW"}});
+        let (_, reply) = host.ask("update_item", same, |_, _| true);
+        assert_eq!(reply.ok().unwrap()["saved"], false);
+        assert_eq!(host.item(&before.id).revision_id_base64, after.revision_id_base64);
+    }
+
+    #[test]
+    fn a_replaced_connection_string_keeps_what_the_fields_do_not_show() {
+        let mut host = Host::new();
+        let id = host.vault.save_item(serde_json::from_value(json!({
+            "itemKind": "database", "title": "Orders", "username": "dba", "password": "SYNTHETIC",
+            "devMeta": {"host": "postgresql://old.example:6432/orders?sslmode=require"},
+        })).unwrap()).unwrap().id;
+        let (prompt, reply) =
+            host.ask("update_item", json!({"item": "Orders", "set": {"host": "new.example"}}), |_, _| true);
+        assert_eq!(prompt["changes"][0]["after"], "new.example");
+        assert!(reply.is_ok());
+        let after = host.item(&id);
+        let meta = &after.dev_meta;
+        assert_eq!([&meta.host, &meta.port, &meta.database_name], ["new.example", "6432", "orders"]);
+        let kept: Vec<&ExtraField> = after.sections.iter().flat_map(|s| &s.fields).collect();
+        assert!(kept.iter().any(|f| f.value.contains("sslmode=require")));
+    }
+
+    #[test]
+    fn a_lease_never_writes_without_approval() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let writes = [
+            ("update_item", json!({"item": id, "set": {"title": "Taken over"}})),
+            ("archive_item", json!({"item": id})),
+            ("delete_item", json!({"item": id})),
+            ("restore_item", json!({"item": id})),
+            ("save_item", json!({"title": "Planted", "itemKind": "login"})),
+        ];
+        let reader = host.lease(&["list", "run", "read", "inject", "totp"]);
+        for (op, params) in &writes {
+            let mut params = params.clone();
+            params["sessionToken"] = json!(reader);
+            let named = params["item"].as_str().unwrap_or("Planted").to_string();
+            assert_eq!(code(host.call(op, params)), "scope_denied", "{op}");
+            assert_eq!(host.last_audit(), ("Agent:bot".into(), named, "scope_denied".into()));
+        }
+
+        // Neither the right to write nor an open authorization window replaces the prompt.
+        host.vault.grant_cli_interactive_window(600, true);
+        let writer = host.lease(&["write"]);
+        for (op, params) in &writes {
+            if *op == "restore_item" {
+                continue;
+            }
+            for token in [Some(&writer), None] {
+                let mut params = params.clone();
+                params["sessionToken"] = json!(token);
+                let (prompt, reply) = host.ask(op, params, |vault, prompt| {
+                    // Unlike a refusal, this does not start the pause before the next prompt.
+                    vault.cancel_cli_pending(prompt["id"].as_str().unwrap());
+                    false
+                });
+                assert_eq!(code(reply), "approval_denied", "{op}");
+                assert_eq!(prompt["tier"], "L3", "{op}");
+                assert_eq!(prompt["agentName"], json!(token.map(|_| "bot")), "{op}");
+            }
+        }
+        assert_eq!(host.vault.snapshot().unwrap().items.len(), 1);
+        assert_eq!(host.item(&id).title, "GitHub");
+        assert_eq!(host.last_audit(), ("CLI".into(), "Planted".into(), "cancelled".into()));
+
+        // A lease that ends while the prompt is open cannot use the approval.
+        let (_, reply) = host.ask("delete_item", json!({"item": id, "sessionToken": writer}), |vault, _| {
+            let sessions = vault.cli_sessions_json();
+            for session in sessions.iter().filter(|s| s["kind"] == "agent") {
+                vault.revoke_cli_session(session["id"].as_str().unwrap());
+            }
+            true
+        });
+        assert_eq!(code(reply), "session_invalid");
+        assert_eq!(host.last_audit(), ("Agent:bot".into(), "GitHub".into(), "session_invalid".into()));
+        assert!(!host.item(&id).is_deleted);
+
+        // The site already has this account. The log names the attempt.
+        let twice = json!({"title": "Second", "itemKind": "login", "domains": ["github.com"], "username": "alice"});
+        let (_, reply) = host.ask("save_item", twice, |_, _| true);
+        assert_eq!(code(reply), "save_failed");
+        assert_eq!(host.last_audit(), ("CLI".into(), "Second".into(), "save_failed".into()));
+    }
+
+    #[test]
+    fn no_other_version_is_archived_deleted_or_restored() {
+        let host = Host::new();
+        let id = host.full_login().id;
+        let vault = &host.vault;
+        let stored = || { let item = host.item(&id); (item.revision_id_base64, item.is_archived, item.is_deleted) };
+        let refused = |seen: &LoginItem| {
+            let before = stored();
+            let (seen, now) = (Some(seen), now_unix_ms());
+            for result in [
+                vault.archive_version_at(&id, seen, now).map(drop), vault.unarchive_version_at(&id, seen, now).map(drop),
+                vault.delete_version_at(&id, seen, now), vault.restore_deleted_version_at(&id, seen, now).map(drop),
+            ] {
+                assert_eq!(result.unwrap_err(), ITEM_CHANGED);
+            }
+            assert_eq!(stored(), before);
+        };
+        let mut seen = host.item(&id);
+        vault.update_item_atomically_for_session(&id, None, false, |item| {
+            let mut item = item.clone();
+            item.username = "bob".into();
+            Ok(item)
+        }).unwrap();
+        refused(&seen);
+        for change in [VaultController::archive_item, VaultController::unarchive_item] {
+            seen = host.item(&id);
+            change(vault, &id).unwrap();
+            refused(&seen);
+        }
+        // A version from another device leaves the shown one as it is, but would be merged as well.
+        seen = host.item(&id);
+        seen.head_revision_ids.push([7; 32]);
+        refused(&seen);
+
+        seen = host.item(&id);
+        vault.delete_version_at(&id, Some(&seen), now_unix_ms()).unwrap();
+        refused(&seen);
+        vault.restore_deleted_version_at(&id, Some(&host.item(&id)), now_unix_ms()).unwrap();
+        assert!(!stored().2);
+    }
+
+    #[test]
+    fn a_version_deleted_on_another_device_is_not_merged_unseen() {
+        for arrives_during_approval in [false, true] {
+            let mut host = Host::new();
+            let id = host.full_login().id;
+            let change_and_delete = |name: &'static str| {
+                let id = id.clone();
+                move |vault: &VaultController| {
+                    vault.update_item_atomically_for_session(&id, None, false, |item| {
+                        let mut item = item.clone();
+                        item.username = name.into();
+                        Ok(item)
+                    }).unwrap();
+                    vault.delete_item(&id).unwrap();
+                }
+            };
+            let mut sync = Some(host.meanwhile(change_and_delete("bob"), change_and_delete("carol")));
+            if !arrives_during_approval {
+                sync.take().unwrap()();
+            }
+            let (prompt, reply) = host.ask("restore_item", json!({"item": id}), |_, _| {
+                sync.into_iter().for_each(|sync| sync());
+                true
+            });
+            assert_eq!((&prompt["targetItems"][1], &reply.ok().unwrap()["item"]["username"]), (&json!("carol"), &json!("carol")));
+            let snap = host.vault.snapshot().unwrap();
+            let versions = snap.conflicts[0].branches.iter().map(|v| (v.username.as_str(), v.is_deleted));
+            assert_eq!(versions.collect::<Vec<_>>(), [("carol", false), ("bob", true)]);
+        }
+    }
+
+    #[test]
+    fn a_restored_item_does_not_conflict_with_one_deleted_for_good() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let delete_for_good = |other: &VaultController| {
+            other.delete_item(&id).unwrap();
+            other.permanently_delete_item(&id).unwrap();
+        };
+        host.meanwhile(delete_for_good, |vault| vault.delete_item(&id).unwrap())();
+        for op in ["restore_item", "delete_item", "restore_item"] {
+            assert_eq!(host.ask(op, json!({"item": id}), |_, _| true).1.ok().unwrap()["item"]["username"], "alice", "{op}");
+        }
+        assert!(host.vault.snapshot().unwrap().conflicts.is_empty());
+    }
+
+    #[test]
+    fn an_item_deleted_for_good_on_another_device_can_still_be_changed() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let delete_for_good = |other: &VaultController| {
+            other.delete_item(&id).unwrap();
+            other.permanently_delete_item(&id).unwrap();
+        };
+        let edit = |vault: &VaultController| {
+            vault.update_item_atomically_for_session(&id, None, false, |item| {
+                let mut item = item.clone();
+                item.username = "bob".into();
+                Ok(item)
+            }).unwrap();
+        };
+        host.meanwhile(delete_for_good, edit)();
+        for op in ["update_item", "archive_item", "restore_item", "delete_item"] {
+            let mut request = json!({"item": id});
+            if op == "update_item" {
+                request["set"] = json!({"username": "carol"});
+            }
+            let reply = host.ask(op, request, |_, _| true).1;
+            assert_eq!(reply.ok().unwrap()["item"]["username"], "carol", "{op}");
+        }
+        assert!(host.vault.snapshot().unwrap().conflicts.is_empty());
+        assert_eq!(host.item(&id).head_revision_ids.len(), 1);
+    }
+
+    #[test]
+    fn nothing_is_written_when_the_item_changes_during_approval() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        for (op, params) in [
+            ("update_item", json!({"item": id, "set": {"username": "mallory"}})),
+            ("archive_item", json!({"item": id})),
+            ("delete_item", json!({"item": id})),
+        ] {
+            let title = format!("Renamed before {op}");
+            let (_, reply) = host.ask(op, params, |vault, _| {
+                vault.update_item_atomically_for_session(&id, None, false, |item| {
+                    let mut item = item.clone();
+                    item.title.clone_from(&title);
+                    Ok(item)
+                }).unwrap();
+                true
+            });
+            assert_eq!(code(reply), "item_changed", "{op}");
+            assert_eq!(host.last_audit().2, "item_changed", "{op}");
+            let item = host.item(&id);
+            assert_eq!((item.title, item.username.as_str()), (title, "alice"));
+            assert!(!item.is_archived && !item.is_deleted);
+        }
+    }
+
+    #[test]
+    fn a_request_that_changes_nothing_reveals_nothing_unasked() {
+        let mut host = Host::new();
+        host.full_login();
+        let probes = [
+            (json!({"item": "Missing", "set": {"title": "x"}}), "item_not_found"),
+            (json!({"item": "GitHub", "set": {"port": "22"}}), "invalid_request"),
+            (json!({"item": "GitHub", "set": {"username": "alice"}}), ""),
+        ];
+        for (params, answer) in &probes {
+            let (prompt, reply) = host.ask("update_item", params.clone(), |_, _| true);
+            assert_eq!((prompt["tier"].as_str(), prompt["titleKey"].as_str()), (Some("L0"), Some("cli.promptListTitle")));
+            assert_eq!(code(reply), *answer);
+        }
+        // The right to write is not the right to look around.
+        let (writer, editor) = (host.lease(&["write"]), host.lease(&["list", "write"]));
+        for (params, answer) in &probes {
+            let mut params = params.clone();
+            params["sessionToken"] = json!(writer);
+            let (prompt, reply) = host.ask("update_item", params.clone(), |_, _| true);
+            assert_eq!((prompt["tier"].as_str(), prompt["agentName"].as_str()), (Some("L0"), Some("bot")));
+            // An answer to an agent opens no window for commands without a lease.
+            assert_eq!(prompt["allowWindowOption"], false);
+            assert_eq!(code(reply), *answer);
+            params["sessionToken"] = json!(editor);
+            assert_eq!(code(host.call("update_item", params)), *answer);
+        }
+        // Whoever may list the items gets the answer at once.
+        host.vault.grant_cli_interactive_window(600, false);
+        for (params, answer) in probes {
+            assert_eq!(code(host.call("update_item", params)), answer);
+        }
+        assert_eq!(code(host.call("launch_missiles", json!({}))), "unknown_op");
+
+        host.vault.lock_current_session();
+        assert_eq!(code(host.call("delete_item", json!({"item": "GitHub"}))), "vault_locked");
+    }
+
+    #[test]
+    fn items_can_be_archived_deleted_listed_and_restored() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let listed = |host: &mut Host, state: &str| {
+            host.vault.grant_cli_interactive_window(600, false);
+            let reply = host.call("item_list", json!({"state": state})).ok().unwrap();
+            assert_eq!(reply["state"], state);
+            reply["items"].as_array().unwrap().clone()
+        };
+        let moved = |host: &mut Host, op: &str, state: &str| {
+            let (prompt, reply) = host.ask(op, json!({"item": "GitHub"}), |_, _| true);
+            assert_eq!(prompt["targetItems"][0], "GitHub");
+            assert_eq!(prompt["changes"], json!([]));
+            let item = reply.unwrap_or_else(|e| panic!("{op}: {} {:?}", e.code, e.detail))["item"].take();
+            assert_eq!((item["id"].as_str(), item["state"].as_str()), (Some(id.as_str()), Some(state)), "{op}");
+            for other in ["active", "archived", "deleted"] {
+                assert_eq!(listed(host, other).len(), usize::from(other == state), "{op}: {other}");
+            }
+            item
+        };
+        moved(&mut host, "archive_item", "archived");
+        moved(&mut host, "restore_item", "active");
+        moved(&mut host, "archive_item", "archived");
+        let item = moved(&mut host, "delete_item", "deleted");
+        assert_eq!(item["daysLeft"], 30);
+        assert!(item["deletedAtMs"].is_u64());
+        moved(&mut host, "restore_item", "active");
+        let restored = host.item(&id);
+        assert!(restored.password == "SYNTHETIC-OLD" && restored.passkeys.len() == 1 && restored.sections.len() == 1);
+
+        // An item in another vault than the named one is not found, which is not a question of permission.
+        let (icon, color) = (crate::models::VaultIcon::User, crate::models::VaultColor::Indigo);
+        host.vault.create_vault("Other", icon, color, "", false).unwrap();
+        for name in ["GitHub", id.as_str()] {
+            assert_eq!(code(host.call("item_get", json!({"item": name, "vault": "Other"}))), "item_not_found");
+        }
+
+        // A name that is not where the command looks says where it is.
+        let why = |host: &mut Host, op: &str| {
+            let error = host.call(op, json!({"item": "GitHub", "set": {"title": "x"}})).err().unwrap();
+            assert_eq!(error.code, "item_not_found");
+            error.detail.unwrap()
+        };
+        assert_eq!(why(&mut host, "restore_item"), "'GitHub' is neither archived nor deleted");
+        host.vault.archive_item(&id).unwrap();
+        let hint = format!("To bring it back: kfold item restore {id}");
+        assert_eq!(why(&mut host, "update_item"), format!("'GitHub' is archived. {hint}"));
+        assert_eq!(why(&mut host, "item_get"), format!("'GitHub' is archived. {hint}"));
+
+        // The same name twice is never guessed, whatever state the two items are in.
+        let input = json!({"title": "GitHub", "itemKind": "server", "devMeta": {"host": "git.example"}});
+        host.vault.save_item(serde_json::from_value(input).unwrap()).unwrap();
+        let error = host.call("delete_item", json!({"item": "GitHub"})).err().unwrap();
+        assert_eq!(error.code, "ambiguous_reference");
+        let states: BTreeSet<&str> = error.candidates.iter().filter_map(|c| c["state"].as_str()).collect();
+        assert_eq!(states, ["active", "archived"].into());
+    }
+
+    #[test]
+    fn a_deleted_item_whose_vault_is_gone_returns_to_a_vault_in_scope() {
+        let mut host = Host::new();
+        let gone = host.vault.create_vault("Gone", crate::models::VaultIcon::User, crate::models::VaultColor::Indigo, "", false)
+            .unwrap().id;
+        let input = json!({"title": "GitHub", "vaultId": gone, "domains": ["github.com"]});
+        let id = host.vault.save_item(serde_json::from_value(input).unwrap()).unwrap().id;
+        host.vault.delete_item(&id).unwrap();
+        let snap = host.vault.snapshot().unwrap();
+        let home = snap.vaults.iter().find(|v| v.is_default).unwrap().clone();
+        host.vault.delete_vault(&gone, crate::models::VaultDeleteStrategy::DeleteItems).unwrap();
+
+        let lease = |vaults: &[&String]| {
+            let vaults = Some(vaults.iter().map(ToString::to_string).collect());
+            let caps = ["list".to_string(), "write".to_string()].into();
+            host.vault.create_cli_lease("bot".into(), vaults, None, caps, BTreeSet::new(), 3600).unwrap().0
+        };
+        let (narrow, wide) = (lease(&[&gone]), lease(&[&gone, &home.id]));
+        assert_eq!(code(host.call("restore_item", json!({"item": id, "sessionToken": narrow}))), "scope_denied");
+        let (prompt, reply) = host.ask("restore_item", json!({"item": id, "sessionToken": wide}), |_, _| true);
+        assert_eq!(prompt["targetVaults"], json!([home.name]));
+        assert_eq!(reply.ok().unwrap()["item"]["vaultId"], json!(home.id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_command_takes_its_prompt_along() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let (kfold, mut desktop) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(desktop.is_connected());
+        let request = json!({"item": id});
+        let started = Instant::now();
+        let reply = thread::scope(|scope| {
+            let vault = &host.vault;
+            scope.spawn(move || {
+                while vault.cli_status().unwrap()["pending"].is_null() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                drop(kfold);
+            });
+            dispatch_cli_rpc(vault, &request, "1", "delete_item", &mut host.session, &mut desktop, None)
+        });
+        assert_eq!(code(reply), "approval_denied");
+        assert!(started.elapsed() < Duration::from_secs(20) && !desktop.is_connected());
+        assert_eq!(host.last_audit().2, "cancelled");
+        // This one is gone before it can be told to wait.
+        let reply = dispatch_cli_rpc(&host.vault, &request, "1", "archive_item", &mut host.session, &mut desktop, None);
+        assert_eq!((code(reply).as_str(), host.vault.cli_status().unwrap()["pending"].is_null()), ("approval_denied", true));
+        assert_eq!(host.last_audit().2, "cancelled");
+        assert_eq!(host.vault.cli_status().unwrap()["auditLog"][0]["operation"], "archive_item");
+        // Neither the old prompt nor a pause after a refusal is in the way of the next command.
+        assert!(host.ask("delete_item", json!({"item": id}), |_, _| true).1.is_ok());
+    }
+
+    #[test]
+    fn a_new_item_goes_to_the_vault_shown_for_approval() {
+        let mut host = Host::new();
+        let vault = |name: &str| {
+            let (icon, color) = (crate::models::VaultIcon::User, crate::models::VaultColor::Indigo);
+            host.vault.create_vault(name, icon, color, "", false).unwrap().id
+        };
+        let (work, gone) = (vault("Work"), vault("Gone"));
+        let lease = |id: &String| {
+            let vaults = Some([id.clone()].into());
+            host.vault.create_cli_lease("bot".into(), vaults, None, ["write".to_string()].into(), BTreeSet::new(), 3600)
+                .unwrap().0
+        };
+        let (in_work, in_gone) = (lease(&work), lease(&gone));
+        host.vault.delete_vault(&gone, crate::models::VaultDeleteStrategy::DeleteItems).unwrap();
+
+        for (site, (vault, token, expected)) in [
+            (None, Some(&in_work), "Work"), (Some("work"), None, "Work"), (None, None, "个人"), (Some("Missing"), None, ""),
+            (None, Some(&in_gone), ""),
+        ].into_iter().enumerate() {
+            let site = format!("site{site}.example");
+            let (prompt, reply) = host.ask("save_item", json!({
+                "sessionToken": token, "vault": vault,
+                "title": "New", "itemKind": "login", "domains": [site], "username": "alice",
+            }), |_, _| true);
+            assert_eq!(prompt["targetItems"], json!(["New"]));
+            let rows = prompt["changes"].as_array().unwrap().iter().map(|row| [text(row, "field"), text(row, "after")]);
+            assert_eq!(rows.collect::<Vec<_>>(), [["domains", site.as_str()], ["title", "New"], ["username", "alice"]]);
+            if expected.is_empty() {
+                assert!(["vault_not_found", "scope_denied"].contains(&code(reply).as_str()));
+            } else {
+                assert_eq!(prompt["targetVaults"], json!([expected]));
+                assert_eq!(reply.ok().unwrap()["item"]["vaultName"], expected);
+            }
+        }
+        assert_eq!(host.vault.snapshot().unwrap().items.len(), 3);
+    }
+
+    #[test]
+    fn a_new_item_is_saved_as_it_was_shown_or_not_at_all() {
+        let mut host = Host::new();
+        // Refused at once, whatever the vault holds.
+        for refused in [
+            json!({"title": "x".repeat(2000)}), json!({"username": "a\nb"}), json!({"devMeta": {"host": "evil.example"}}),
+            json!({"domains": ["not a site"]}), json!({"itemKind": "server", "devMeta": {"jumpHost": "evil.example"}}),
+        ] {
+            let mut request = json!({"title": "New", "itemKind": "login"});
+            request.as_object_mut().unwrap().extend(refused.as_object().unwrap().clone());
+            assert_eq!(code(host.call("save_item", request)), "invalid_request");
+        }
+
+        let new = json!({
+            "itemKind": "login", "title": "New", "domains": [], "domain": "https://github.com@one.example/",
+            "password": "SYNTHETIC", "notes": "SYNTHETIC",
+        });
+        let (prompt, reply) = host.ask("save_item", new, |_, _| true);
+        assert_eq!(prompt["changes"], json!([
+            {"field": "domains", "before": "", "after": "one.example", "secret": false, "cleared": false},
+            {"field": "title", "before": "", "after": "New", "secret": false, "cleared": false},
+            {"field": "password", "before": "", "after": "", "secret": true, "cleared": false},
+            {"field": "notes", "before": "", "after": "", "secret": true, "cleared": false},
+        ]));
+        let id = reply.ok().unwrap()["item"]["id"].as_str().unwrap().to_string();
+        assert_eq!(host.item(&id).domains, ["one.example"]);
+
+        let new = json!({"itemKind": "login", "title": "Two", "domain": "ignored.example", "domains": ["two.example"]});
+        let (prompt, reply) = host.ask("save_item", new, |_, _| true);
+        assert_eq!(prompt["changes"][0]["after"], "two.example");
+        let id = reply.ok().unwrap()["item"]["id"].as_str().unwrap().to_string();
+        assert_eq!(host.item(&id).domains, ["two.example"]);
+    }
+
+    #[test]
+    fn a_prompt_shows_what_is_granted_and_nothing_else() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let asked = json!({"allow": [" READ ", "list", "everything\n\n\n"], "ttlSec": 9_999_999, "name": " bot "});
+        let (prompt, reply) = host.ask("create_session", asked.clone(), |_, _| true);
+        let reply = reply.ok().unwrap();
+        assert_eq!(prompt["proposedCapabilities"], json!(["list", "read"]));
+        assert_eq!((&prompt["proposedSessionName"], &prompt["proposedTtlSecs"]), (&json!("bot"), &json!(86_400)));
+        assert_eq!((&reply["name"], &reply["capabilities"]), (&prompt["proposedSessionName"], &prompt["proposedCapabilities"]));
+        let (prompt, _) = host.ask("create_session", json!({}), |_, _| true);
+        assert_eq!((&prompt["proposedCapabilities"], &prompt["proposedTtlSecs"]), (&json!(["list", "run"]), &json!(1800)));
+
+        // Other commands cannot fill the prompt with it, nor with a command that they do not run.
+        let mut edit = asked;
+        edit["item"] = json!(id);
+        edit["set"] = json!({"username": "bob"});
+        edit["command"] = json!("git push");
+        edit["clientContext"] = json!({"command": "git push"});
+        for (op, purpose, shown) in [
+            ("update_item", "run", json!(null)), ("resolve_refs", "read", json!(null)), ("resolve_refs", "run", json!("git push")),
+        ] {
+            edit["purpose"] = json!(purpose);
+            let (prompt, _) = host.ask(op, edit.clone(), |_, _| true);
+            assert_eq!((&prompt["proposedCapabilities"], &prompt["proposedTtlSecs"]), (&json!([]), &json!(null)));
+            assert_eq!((&prompt["proposedSessionName"], &prompt["commandPreview"]), (&json!(null), &shown), "{op} {purpose}");
+        }
+    }
+
+    #[test]
+    fn notes_are_shown_only_with_reveal_and_approval() {
+        let mut host = Host::new();
+        let agent = host.lease(&["list"]);
+        let kinds = ["login", "apiCredential", "server", "database", "secureNote"];
+        for (kind, note) in kinds.map(|kind| (kind, "SYNTHETIC-NOTE")).into_iter().chain([("login", "")]) {
+            let input = json!({
+                "title": kind, "itemKind": kind, "username": "ops", "password": "SYNTHETIC", "notes": note,
+                "devMeta": {"host": "box.example"},
+            });
+            let id = host.vault.save_item(serde_json::from_value(input).unwrap()).unwrap().id;
+            // Listing is all that this agent may do, and nobody is asked.
+            let item = host.call("item_get", json!({"item": id, "sessionToken": agent})).ok().unwrap();
+            assert_eq!(item["notes"], if note.is_empty() { "" } else { "[REDACTED]" }, "{kind}");
+            assert!(!item.to_string().contains("SYNTHETIC-NOTE"), "{kind}: {item}");
+            let more = host.call("item_get", json!({"item": id, "sessionToken": agent, "reveal": true}));
+            assert_eq!(code(more), "scope_denied", "{kind}");
+            // Nor does the list tell it. The detail has all that the list tells.
+            let list = host.call("item_list", json!({"sessionToken": agent})).ok().unwrap();
+            assert!(!list.to_string().contains("SYNTHETIC-NOTE"), "{kind}: {list}");
+            let listed = list["items"].as_array().unwrap().iter().find(|listed| listed["id"] == item["id"]).unwrap();
+            for (key, value) in listed.as_object().unwrap() {
+                assert_eq!(&item[key], value, "{kind} {key}");
+            }
+
+            let (prompt, reply) = host.ask("item_get", json!({"item": id, "reveal": true}), |_, _| true);
+            assert!(!prompt.to_string().contains("SYNTHETIC-NOTE"), "{kind}: {prompt}");
+            assert_eq!(reply.ok().unwrap()["notes"], note, "{kind}");
+        }
+        // What stands for it is not saved over it, as by a script that adds a line to what it read.
+        let editor = host.lease(&["list", "write"]);
+        let read = host.call("item_get", json!({"item": "server", "sessionToken": editor})).ok().unwrap();
+        for field in ["notes", "password"] {
+            let set = json!({field: format!("{}\nmore", read[field].as_str().unwrap())});
+            let edit = json!({"item": "server", "set": set, "sessionToken": editor});
+            assert_eq!(code(host.call("update_item", edit)), "invalid_request", "{field}");
+        }
+        // A window for other requests does not cover it.
+        host.ask("vault_list", json!({}), |vault, prompt| {
+            vault.decide_cli_approval(prompt["id"].as_str().unwrap(), true, Some(PASSWORD), true, None, false).is_ok()
+        });
+        host.call("vault_list", json!({})).ok().unwrap();
+        let (_, reply) = host.ask("item_get", json!({"item": "secureNote", "reveal": true}), |_, _| false);
+        assert_eq!(code(reply), "approval_denied");
+    }
+
+    #[test]
+    fn a_password_in_an_address_is_a_secret() {
+        let mut host = Host::new();
+        let input = json!({
+            "title": "API", "itemKind": "apiCredential", "password": "SYNTHETIC",
+            "devMeta": {"endpoint": "https://alice:HUNTER2@api.example/v1"},
+            "sections": [{"id": "", "name": "", "fields": [
+                {"id": "", "type": "url", "label": "Console", "value": "https://alice:HUNTER2@console.example"},
+                {"id": "", "type": "url", "label": "Docs", "value": "https://docs.example/@alice"},
+            ]}],
+        });
+        let id = host.vault.save_item(serde_json::from_value(input).unwrap()).unwrap().id;
+        let (prompt, reply) = host.ask("item_get", json!({"item": id}), |_, _| true);
+        let item = reply.ok().unwrap();
+        assert!(!prompt.to_string().contains("HUNTER2") && !item.to_string().contains("HUNTER2"), "{item}");
+        assert_eq!(item["devMeta"]["endpoint"], "[REDACTED]");
+        let fields = item["sections"].as_array().unwrap().iter().flat_map(|s| s["fields"].as_array().unwrap());
+        assert_eq!(fields.map(|f| f["value"].as_str().unwrap()).collect::<Vec<_>>(), ["[REDACTED]", "https://docs.example/@alice"]);
+        let (_, reply) = host.ask("item_get", json!({"item": id, "reveal": true}), |_, _| true);
+        assert_eq!(reply.ok().unwrap()["devMeta"]["endpoint"], "https://alice:HUNTER2@api.example/v1");
+        // The command line used to accept such a host for a new item.
+        let input = json!({"title": "Box", "itemKind": "server", "devMeta": {"host": "root:HUNTER2@box.example"}});
+        let server = host.vault.save_item(serde_json::from_value(input).unwrap()).unwrap().id;
+        let (prompt, reply) = host.ask("item_get", json!({"item": server}), |_, _| true);
+        let item = reply.ok().unwrap();
+        assert_eq!((&item["devMeta"]["host"], &item["subtitle"]), (&json!("[REDACTED]"), &json!("box.example")));
+        assert!(!prompt.to_string().contains("HUNTER2") && !item.to_string().contains("HUNTER2"), "{item}");
+
+        let new = json!({"item": id, "set": {"endpoint": "https://api.example/v1"}});
+        let (prompt, reply) = host.ask("update_item", new, |_, _| false);
+        assert_eq!(prompt["changes"][0]["before"], "https://…@api.example/v1");
+        assert!(!prompt.to_string().contains("HUNTER2") && !host.last_audit().1.contains("HUNTER2"));
+        assert_eq!(code(reply), "approval_denied");
+    }
+
+    #[test]
+    fn versions_that_conflict_are_settled_in_the_app() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let versions = |host: &Host| host.vault.snapshot().unwrap().conflicts.first().map_or(0, |c| c.branches.len());
+        // A version from another device arrives while the prompt is open.
+        let (prompt, reply) = host.ask("delete_item", json!({"item": id}), |vault, _| {
+            vault.trigger_concurrent_conflict_demo().unwrap();
+            true
+        });
+        assert_eq!((prompt["tier"].as_str(), code(reply).as_str()), (Some("L3"), "item_changed"));
+        assert_eq!(versions(&host), 2);
+        for op in ["archive_item", "delete_item"] {
+            let (prompt, reply) = host.ask(op, json!({"item": id}), |_, _| true);
+            assert_eq!((prompt["tier"].as_str(), code(reply).as_str()), (Some("L0"), "desktop_only"), "{op}");
+        }
+        // An edit continues the version it shows. The other one stays for the user to choose.
+        let (_, reply) = host.ask("update_item", json!({"item": id, "set": {"username": "bob"}}), |_, _| true);
+        assert!(reply.is_ok());
+        assert_eq!((versions(&host), host.item(&id).username.as_str()), (2, "bob"));
+
+        host.vault.archive_item(&id).unwrap();
+        host.vault.unarchive_item(&id).unwrap();
+        assert_eq!(versions(&host), 0);
+        assert!(host.ask("archive_item", json!({"item": id}), |_, _| true).1.is_ok());
+    }
+
+    #[test]
+    fn an_edit_leaves_the_spaces_around_other_text_alone() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let mut stored = host.item(&id);
+        (stored.title, stored.username, stored.notes) = (" GitHub ".into(), " alice ".into(), "\n  one\n".into());
+        host.vault.store_as_is(stored.clone());
+        let (_, reply) = host.ask("update_item", json!({"item": id, "set": {"password": "SYNTHETIC-NEW"}}), |_, _| true);
+        assert_eq!(reply.ok().unwrap()["changed"], json!(["password"]));
+        let after = host.item(&id);
+        assert_eq!([&after.title, &after.username, &after.notes], [&stored.title, &stored.username, &stored.notes]);
+        assert_eq!(after.password, "SYNTHETIC-NEW");
+        // It is still the same account.
+        let login = |user: &str| json!({"itemKind": "login", "title": "Again", "domains": ["github.com"], "username": user});
+        assert_eq!(code(host.ask("save_item", login("alice"), |_, _| true).1), "save_failed");
+        host.ask("save_item", login("carol"), |_, _| true).1.ok().unwrap();
+        let renamed = json!({"item": "Again", "set": {"username": "alice"}});
+        assert_eq!(code(host.ask("update_item", renamed, |_, _| true).1), "save_failed");
+        // Text that the edit does name is saved as the app saves it.
+        host.ask("update_item", json!({"item": id, "set": {"username": " bob "}}), |_, _| true).1.ok().unwrap();
+        assert_eq!(host.item(&id).username, "bob");
+    }
+
+    #[test]
+    fn locking_the_app_withdraws_the_prompt() {
+        let mut host = Host::new();
+        let id = host.full_login().id;
+        let (_, reply) = host.ask("delete_item", json!({"item": id}), |vault, _| {
+            vault.lock_current_session();
+            false
+        });
+        assert_eq!(code(reply), "approval_denied");
+        assert_eq!(host.last_audit(), ("CLI".into(), "GitHub, alice".into(), "cancelled".into()));
+        // Nobody refused, so there is no pause before the next prompt.
+        assert!(host.ask("item_list", json!({}), |_, _| true).1.is_ok());
+    }
+
+    #[test]
+    fn a_prompt_names_what_the_request_gives_as_an_id() {
+        let mut host = Host::new();
+        let item = host.full_login();
+        let (id, vault) = (item.id.as_str(), item.vault_id.as_str());
+        let by_id = format!("kfold://{vault}/{id}/password");
+        for (op, params, shown) in [
+            ("item_get", json!({"item": id, "reveal": true}), "GitHub · alice"),
+            ("item_get", json!({"item": "github", "vault": vault, "reveal": true}), "GitHub"),
+            ("totp", json!({"item": id, "vault": "个人"}), "GitHub · alice"),
+            ("resolve_refs", json!({"purpose": "read", "refs": [by_id]}), "GitHub · alice · password"),
+            ("resolve_refs", json!({"purpose": "read", "refs": ["kfold://个人/GitHub/password"]}), "GitHub · password"),
+            ("resolve_refs", json!({"purpose": "run", "itemEnvs": [{"item": id}]}), "GitHub · alice"),
+            ("create_session", json!({"vaults": [vault], "items": [id]}), "GitHub · alice"),
+            // Nothing would change, so this asks for no more than a list does.
+            ("update_item", json!({"item": id, "set": {"username": "alice"}}), "GitHub · alice"),
+        ] {
+            let (prompt, reply) = host.ask(op, params, |_, _| true);
+            assert!(reply.is_ok(), "{op}: {}", code(reply));
+            assert_eq!((&prompt["targetVaults"], &prompt["targetItems"]), (&json!(["个人"]), &json!([shown])), "{op}");
+        }
+
+        // A list names the vaults that it covers.
+        let (icon, color) = (crate::models::VaultIcon::User, crate::models::VaultColor::Indigo);
+        host.vault.create_vault("Other", icon, color, "", false).unwrap();
+        for (named, shown) in [(json!(null), json!(["个人", "Other"])), (json!("other"), json!(["Other"]))] {
+            let (prompt, _) = host.ask("item_list", json!({"vault": named}), |_, _| true);
+            assert_eq!((&prompt["targetVaults"], &prompt["targetItems"]), (&shown, &json!([])));
+        }
+
+        // What cannot be looked up is shown as typed.
+        let (prompt, reply) = host.ask("item_get", json!({"item": "Missing", "vault": "Work"}), |_, _| true);
+        assert_eq!((&prompt["targetVaults"], &prompt["targetItems"]), (&json!(["Work"]), &json!(["Missing"])));
+        assert_eq!(code(reply), "vault_not_found");
+        host.vault.lock_current_session();
+        let (prompt, reply) = host.ask("item_get", json!({"item": id, "reveal": true}), |_, _| true);
+        assert_eq!((&prompt["targetVaults"], &prompt["targetItems"]), (&json!([]), &json!([id])));
+        assert_eq!(reply.ok().unwrap()["title"], "GitHub");
+    }
+
+    #[test]
+    fn printed_references_lead_back_to_the_field() {
+        for name in ["A/B 100%", "{{tpl}} #1", "say \"hi\" \\ $HOME `id` !", "个人 GitHub"] {
+            let segment = ref_segment(name);
+            assert!(!segment.contains(['/', '#', '"', '$', '`', '{', '}', '!']), "{segment}");
+            let parsed = CliSecretRef::parse(&format!("kfold://{segment}/{segment}/{segment}/{segment}")).unwrap();
+            assert_eq!([&parsed.vault, &parsed.item, &parsed.field], [name; 3]);
+            assert_eq!(parsed.section.as_deref(), Some(name));
+        }
+        assert_eq!(ref_segment("Prod DB (eu-1)"), "Prod DB (eu-1)");
     }
 
     #[test]

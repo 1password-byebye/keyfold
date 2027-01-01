@@ -137,7 +137,7 @@ impl RetainedFieldRole {
 
 /// A bare SSH endpoint only represents a host and port. It cannot
 /// express a web origin, another protocol, or a path on the same host.
-pub(super) fn represented_by_ssh(raw: &str) -> bool {
+pub(crate) fn represented_by_ssh(raw: &str) -> bool {
     ssh_location(raw) && location_path(raw).is_empty()
 }
 
@@ -686,7 +686,7 @@ pub(crate) fn has_shown_jump_host(raw: &str) -> bool {
     jump_hops(raw).into_iter().all(has_shown_host)
 }
 
-pub(super) fn percent_encode_uri_component(input: &str) -> String {
+pub(crate) fn percent_encode_uri_component(input: &str) -> String {
     let hex_digit = |n: u8| -> char {
         if n < 10 {
             (b'0' + n) as char

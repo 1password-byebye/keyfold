@@ -836,11 +836,53 @@
   "cli_authWindowTitle": {
     "message": "驗證後的免重複確認視窗"
   },
+  "cli_changeCleared": {
+    "message": "清除"
+  },
+  "cli_changeSecret": {
+    "message": "新內容，不在這裡顯示"
+  },
   "cli_enableTitle": {
     "message": "啟用命令列（kfold）整合"
   },
   "cli_errAuthFailed": {
     "message": "生物辨識或系統密碼驗證未通過"
+  },
+  "cli_field_databaseName": {
+    "message": "資料庫名稱"
+  },
+  "cli_field_dbEngine": {
+    "message": "資料庫引擎"
+  },
+  "cli_field_domains": {
+    "message": "網站"
+  },
+  "cli_field_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "cli_field_envPrefix": {
+    "message": "環境變數前綴"
+  },
+  "cli_field_host": {
+    "message": "主機"
+  },
+  "cli_field_notes": {
+    "message": "備註"
+  },
+  "cli_field_password": {
+    "message": "密碼"
+  },
+  "cli_field_port": {
+    "message": "連接埠"
+  },
+  "cli_field_provider": {
+    "message": "服務商"
+  },
+  "cli_field_title": {
+    "message": "名稱"
+  },
+  "cli_field_username": {
+    "message": "使用者名稱"
   },
   "cli_fieldCaps": {
     "message": "授權能力"
@@ -920,6 +962,15 @@
   "cli_noActiveSessions": {
     "message": "目前沒有活躍的命令列或 Agent 工作階段。"
   },
+  "cli_promptArchiveTitle": {
+    "message": "命令列請求封存項目"
+  },
+  "cli_promptDeleteTitle": {
+    "message": "命令列請求刪除項目"
+  },
+  "cli_promptEditTitle": {
+    "message": "命令列請求修改項目"
+  },
   "cli_promptInjectTitle": {
     "message": "命令列請求渲染憑據範本"
   },
@@ -928,6 +979,9 @@
   },
   "cli_promptReadTitle": {
     "message": "命令列請求讀取明文憑據"
+  },
+  "cli_promptRestoreTitle": {
+    "message": "命令列請求還原項目"
   },
   "cli_promptRunTitle": {
     "message": "命令列請求注入執行命令"

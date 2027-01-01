@@ -552,6 +552,158 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
     dev_b.stop_lan_server();
 }
 
+/// Three devices change the same items before they sync. A version that was deleted for good holds
+/// nothing: it is never offered, and the only version left with content stays without a question.
+#[test]
+fn a_version_deleted_for_good_is_no_choice_in_a_conflict() {
+    use keyfold_windows::migration_bridge::commit_stored_preview;
+
+    let dirs = ["a", "b", "c"].map(|name| TempVaultDir::new(&format!("kf-win-purged-{name}")));
+    let open = |dir: &TempVaultDir| VaultController::open(dir.path().to_path_buf(), Some("PC".into()), None).unwrap();
+    // Brings over what is not there yet: the whole vault at first, new versions later.
+    let copy_missing = |from: &TempVaultDir, to: &TempVaultDir| {
+        let mut files = Vec::new();
+        walk_files(from.path(), &mut files);
+        for file in files {
+            let target = to.path().join(file.strip_prefix(from.path()).unwrap());
+            if !target.exists() {
+                fs::create_dir_all(target.parent().unwrap()).unwrap();
+                fs::copy(&file, &target).unwrap();
+            }
+        }
+    };
+    let sync = |devices: [&VaultController; 3]| {
+        for (from, to) in [(1, 0), (2, 0), (0, 1), (0, 2)] {
+            copy_missing(&dirs[from], &dirs[to]);
+        }
+        for device in devices {
+            device.lock_current_session();
+            device.unlock_selected_identity(None, EXCLUSIVE_IMPORT_PW).unwrap();
+        }
+    };
+    let save = |device: &VaultController, id: Option<&String>, title: &str, password: &str| {
+        let input = exclusive_import_login(id.cloned(), title, &format!("{title}.example"), password);
+        device.save_item(SaveItemInput { username: format!("{title}-user"), ..input }).unwrap().id
+    };
+
+    let a = open(&dirs[0]);
+    a.create_identity("个人", IdentityGlyph::User, EXCLUSIVE_IMPORT_PW).unwrap();
+    let titles = ["Kept", "Both", "Archived", "Trashed", "Shelved"];
+    let [kept, both, archived, trashed, shelved] = titles.map(|title| save(&a, None, title, "old"));
+    let merged: Vec<String> = (0..9).map(|n| save(&a, None, &format!("Merged{n}"), "old")).collect();
+    copy_missing(&dirs[0], &dirs[1]);
+    copy_missing(&dirs[0], &dirs[2]);
+    let (b, c) = (open(&dirs[1]), open(&dirs[2]));
+    for device in [&b, &c] {
+        device.unlock_selected_identity(None, EXCLUSIVE_IMPORT_PW).unwrap();
+    }
+
+    for id in [&kept, &both, &archived] {
+        c.delete_item(id).unwrap();
+        c.permanently_delete_item(id).unwrap();
+    }
+    for id in [&trashed, &shelved] {
+        c.delete_item(id).unwrap();
+    }
+    save(&a, Some(&both), "Both", "from a");
+    save(&b, Some(&both), "Both", "from b");
+    save(&b, Some(&kept), "Kept", "Kept-pw");
+    save(&b, Some(&trashed), "Trashed", "from b");
+    for id in [&archived, &shelved] {
+        b.archive_item(id).unwrap();
+    }
+    sync([&a, &b, &c]);
+
+    let choices = |device: &VaultController| -> BTreeMap<String, Vec<String>> {
+        let conflicts = device.snapshot().unwrap().conflicts;
+        conflicts.into_iter().map(|conflict| {
+            let mut passwords: Vec<_> = conflict.branches.into_iter().map(|version| version.password).collect();
+            passwords.sort();
+            (conflict.item_title, passwords)
+        }).collect()
+    };
+    let expected = BTreeMap::from([
+        ("Both".to_string(), vec!["from a".to_string(), "from b".to_string()]),
+        ("Trashed".to_string(), vec!["from b".to_string(), "old".to_string()]),
+        ("Shelved".to_string(), vec!["old".to_string(), "old".to_string()]),
+    ]);
+    for device in [&a, &b, &c] {
+        assert_eq!(choices(device), expected);
+        let snap = device.snapshot().unwrap();
+        assert_eq!(snap.items.iter().find(|item| item.id == kept).unwrap().password, "Kept-pw");
+        assert_eq!(snap.archived_items.iter().map(|item| &item.password).collect::<Vec<_>>(), ["old", "old"]);
+    }
+
+    // Not even by its ID can the empty version be saved over the item.
+    for id in [&kept, &both] {
+        let snap = a.snapshot().unwrap();
+        let item = snap.items.iter().find(|item| item.id == *id).unwrap();
+        let offered = snap.conflicts.iter().flat_map(|conflict| &conflict.branches).chain([item]);
+        let offered: Vec<_> = offered.filter_map(|version| version.revision_id_bytes()).collect();
+        let empty = item.head_revision_ids.iter().find(|head| !offered.contains(head)).unwrap();
+        let empty = Base64::encode_string(empty);
+        let blank = String::new;
+        a.resolve_conflict_from_revision(
+            id, Some(&empty), blank(), blank(), blank(), blank(), blank(), Vec::new(), None, None,
+        ).unwrap_err();
+        assert_eq!(a.snapshot().unwrap().items.iter().find(|item| item.id == *id).unwrap().password, item.password);
+    }
+
+    // Choosing one of the others settles it everywhere.
+    let snap = a.snapshot().unwrap();
+    let conflict = snap.conflicts.iter().find(|conflict| conflict.id == both).unwrap();
+    let chosen = conflict.branches.iter().find(|version| version.password == "from b").unwrap();
+    a.resolve_conflict_from_revision(
+        &both, Some(&chosen.revision_id_base64), chosen.title.clone(), chosen.domains.join(","), chosen.username.clone(),
+        chosen.password.clone(), chosen.notes.clone(), chosen.sections.clone(), None, None,
+    ).unwrap();
+    sync([&a, &b, &c]);
+    for device in [&a, &b, &c] {
+        assert_eq!(choices(device).into_keys().collect::<Vec<_>>(), ["Shelved", "Trashed"]);
+        assert_eq!(device.snapshot().unwrap().items.iter().find(|item| item.id == both).unwrap().password, "from b");
+    }
+
+    // An import knows the item that is left, too.
+    let (preview, epoch) = exclusive_import_preview(&a, &[("", "Kept")]);
+    let report = commit_stored_preview(&a, &preview, Some(epoch), "skip", "single", None).unwrap();
+    assert_eq!((report.imported_count, report.skipped_count), (0, 1), "{:?}", report.errors);
+
+    for device in [&a, &b] {
+        for (n, id) in merged.iter().enumerate() {
+            if n < 6 {
+                save(device, Some(id), &format!("Merged{n}"), "new");
+            } else {
+                device.delete_item(id).unwrap();
+            }
+        }
+    }
+    // Whoever still wants it gone deletes it once more. Now no other version is left.
+    // Of the rest, the version deleted for good is the latest.
+    for id in merged.iter().chain([&kept]) {
+        c.delete_item(id).unwrap();
+        c.permanently_delete_item(id).unwrap();
+    }
+    sync([&a, &b, &c]);
+    for device in [&a, &b, &c] {
+        let snap = device.snapshot().unwrap();
+        let shown = snap.items.iter().chain(&snap.archived_items).chain(&snap.deleted_items);
+        assert!(shown.chain(snap.conflicts.iter().flat_map(|conflict| &conflict.branches)).all(|item| item.id != kept));
+    }
+
+    // Both other devices still have a version of the rest. The empty one does not take its place in a merge:
+    // one step puts the item away, or brings it back.
+    for id in &merged[..3] {
+        a.archive_item(id).unwrap();
+    }
+    for id in &merged[3..6] {
+        a.delete_item(id).unwrap();
+    }
+    for id in &merged[6..] {
+        a.restore_deleted_item(id).unwrap();
+    }
+    assert_eq!(choices(&a).into_keys().collect::<Vec<_>>(), ["Shelved", "Trashed"]);
+}
+
 #[test]
 fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery() {
     assert_eq!(
@@ -2402,7 +2554,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
             username: "ak_dev_01".into(),
             password: api_secret.into(),
             totp_secret: String::new(),
-            notes: String::new(),
+            notes: "synthetic recovery hint".into(),
             dev_meta: DevCredentialMeta {
                 provider: "OpenAI".into(),
                 env_prefix: "OPENAI".into(),
@@ -2509,6 +2661,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     let get_stdout = String::from_utf8_lossy(&get_out.stdout);
     assert!(get_stdout.contains("[REDACTED]"));
     assert!(!get_stdout.contains(api_secret));
+    assert!(!get_stdout.contains("synthetic recovery hint"));
 
     #[cfg(unix)]
     {
@@ -2589,6 +2742,91 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     assert!(String::from_utf8_lossy(&after_lock.stdout).contains("session_invalid"));
 
     drop(cli_server);
+}
+
+/// Runs the real `kfold` against a desktop host whose user approves every prompt.
+#[test]
+fn test_kf_cli_edits_moves_and_lists_items_with_approval() {
+    use keyfold_windows::cli_access::CliSettings;
+    use keyfold_windows::cli_bridge::start_cli_bridge_server;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let kf_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../core/target/debug/kfold{}", std::env::consts::EXE_SUFFIX));
+    let tmp = TempVaultDir::new("cli-edit");
+    let pw = "win-cli-master-2026!";
+    let vault = VaultController::open(tmp.0.clone(), Some("WinCLI".into()), None).unwrap();
+    vault.create_identity("Dev Win", IdentityGlyph::Work, pw).unwrap();
+    vault.update_cli_settings(CliSettings { enabled: true, ..Default::default() }).unwrap();
+    let server = start_cli_bridge_server(vault.clone()).unwrap();
+
+    let (done, approved) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let kfold = |args: &[&str], input: &str| {
+        let mut child = Command::new(&kf_bin)
+            .args(["--endpoint", &server.endpoint])
+            .args(args)
+            .env_remove("KEYFOLD_SESSION")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn()
+            .expect("Build core/target/debug/kfold first (`cd core && cargo build -p keyfold-cli --bin kfold`)");
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    let run = |args: &[&str], input: &str| {
+        let (ok, stdout, stderr) = kfold(args, input);
+        assert!(ok, "{args:?}: {stderr}");
+        stdout
+    };
+
+    /// Ends the approvals below, also when a check fails.
+    struct Finish<'a>(&'a AtomicBool);
+    impl Drop for Finish<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    std::thread::scope(|scope| {
+        let _finish = Finish(&done);
+        scope.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                let status = vault.cli_status().unwrap();
+                if let Some(id) = status.pointer("/pending/id").and_then(Value::as_str) {
+                    vault.decide_cli_approval(id, true, Some(pw), false, None, false).unwrap();
+                    approved.fetch_add(1, Ordering::SeqCst);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        run(&["item", "create", "--kind", "db", "--title", "Orders/Main", "--host", "db.example", "--port", "6432",
+              "--database", "orders", "--username", "dba", "--password-stdin"], "SYNTHETIC-OLD\n");
+        let out = run(&["item", "edit", "Orders/Main", "--title", "Orders", "--host", "new.example", "--password-stdin",
+                        "--clear", "database"], "SYNTHETIC-NEW\n");
+        assert!(out.starts_with("Updated item 'Orders' (") && out.ends_with("): title, password, host, database\n"), "{out}");
+        let item = vault.snapshot().unwrap().items[0].clone();
+        assert_eq!((item.title.as_str(), item.password.as_str(), item.username.as_str()), ("Orders", "SYNTHETIC-NEW", "dba"));
+        assert_eq!([&item.dev_meta.host, &item.dev_meta.port, &item.dev_meta.database_name], ["new.example", "6432", ""]);
+
+        // Nothing on standard input is a failed pipe, not an empty password.
+        let (ok, _, stderr) = kfold(&["item", "edit", "Orders", "--password-stdin"], "\n");
+        assert!(!ok && stderr.contains("[empty_input]"), "{stderr}");
+        assert_eq!(vault.snapshot().unwrap().items[0].password, "SYNTHETIC-NEW");
+
+        assert!(run(&["item", "delete", "orders"], "").contains(&format!("kfold item restore {}", item.id)));
+        assert_eq!(run(&["item", "list"], ""), "");
+        assert!(run(&["item", "list", "--deleted"], "").contains("\tOrders\t"));
+        let (ok, _, stderr) = kfold(&["item", "get", "Orders"], "");
+        assert!(!ok && stderr.contains("'Orders' is in Recently Deleted"), "{stderr}");
+        run(&["item", "restore", &item.id], "");
+        run(&["item", "archive", "Orders"], "");
+        let listed: Value = serde_json::from_str(&run(&["--json", "item", "list", "--archived"], "")).unwrap();
+        assert_eq!((&listed["state"], &listed["items"][0]["id"]), (&json!("archived"), &json!(item.id)));
+    });
+    // Without an authorization window every single one of these requests was put to the user.
+    assert_eq!(approved.load(Ordering::SeqCst), 9);
 }
 
 #[test]

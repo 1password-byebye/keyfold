@@ -1,14 +1,15 @@
 //! `kfold` — Keyfold CLI entrypoint.
 
 use std::env;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
-use keyfold_cli::args::{CliCommand, ParsedCli, help_text, parse_args};
+use keyfold_cli::args::{CliCommand, ItemFields, ParsedCli, parse_args};
 use keyfold_cli::inject::execute_inject;
 use keyfold_cli::run::execute_run;
 use keyfold_cli::transport::{CliClient, CliRpcError};
 use keyfold_cli::uri::SecretRef;
+use keyfold_migration::item_edit::{ItemField, REDACTED};
 use keyfold_native_host::VERSION;
 use keyfold_native_host::json::{JsonValue, jstr, obj};
 use zeroize::Zeroizing;
@@ -36,7 +37,11 @@ fn main() -> ExitCode {
                         let id = c.get_str("id").unwrap_or("");
                         let title = c.get_str("title").unwrap_or("");
                         let vault = c.get_str("vaultName").unwrap_or("");
-                        let _ = writeln!(io::stderr(), "  - {title} (vault: {vault}, id: {id})");
+                        let state = match c.get_str("state") {
+                            Some(state @ ("archived" | "deleted")) => format!(", {state}"),
+                            _ => String::new(),
+                        };
+                        let _ = writeln!(io::stderr(), "  - {title} (vault: {vault}, id: {id}{state})");
                     }
                 }
             }
@@ -47,8 +52,8 @@ fn main() -> ExitCode {
 
 fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
     match &parsed.command {
-        CliCommand::Help => {
-            let _ = write!(io::stdout(), "{}", help_text());
+        CliCommand::Help(text) => {
+            let _ = write!(io::stdout(), "{text}");
             return Ok(0);
         }
         CliCommand::Version => {
@@ -70,7 +75,7 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
     let mut client = CliClient::connect(&parsed.connection)?;
 
     match &parsed.command {
-        CliCommand::Help | CliCommand::Version => Ok(0),
+        CliCommand::Help(_) | CliCommand::Version => Ok(0),
         CliCommand::Status => {
             let data = client.call("status", Vec::new(), None)?;
             if parsed.json {
@@ -83,6 +88,11 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
                 let _ = writeln!(io::stdout(), "CLI:       {}", if cli_enabled { "enabled" } else { "disabled" });
                 let _ = writeln!(io::stdout(), "State:     {}", if unlocked { "unlocked" } else { "locked" });
                 let _ = writeln!(io::stdout(), "Identity:  {identity}");
+                if unlocked && let Some(vaults) = data.get("vaults").and_then(JsonValue::as_array) {
+                    let names: Vec<&str> = vaults.iter().filter_map(|v| v.get_str("name")).collect();
+                    let names = if names.is_empty() { "(none)".to_string() } else { names.join(", ") };
+                    let _ = writeln!(io::stdout(), "Vaults:    {names}");
+                }
                 if let Some(sess) = data.get("activeSession").and_then(JsonValue::as_object) {
                     let sname = sess.get("name").and_then(JsonValue::as_str).unwrap_or("");
                     let _ = writeln!(io::stdout(), "Session:   {sname}");
@@ -113,7 +123,7 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             }
             Ok(0)
         }
-        CliCommand::ItemList { vault, kind, query } => {
+        CliCommand::ItemList { vault, kind, query, state } => {
             let mut params = Vec::new();
             if let Some(v) = vault {
                 params.push(("vault", jstr(v.as_str())));
@@ -124,7 +134,14 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             if let Some(q) = query {
                 params.push(("query", jstr(q.as_str())));
             }
+            if let Some(s) = state {
+                params.push(("state", jstr(*s)));
+            }
             let data = client.call("item_list", params, None)?;
+            // An app that does not know the option ignores it and lists the items in use.
+            if state.is_some() && data.get_str("state") != *state {
+                return Err(CliRpcError::unsupported());
+            }
             if parsed.json {
                 let _ = writeln!(io::stdout(), "{}", data.to_json_string());
             } else if let Some(items) = data.get("items").and_then(JsonValue::as_array) {
@@ -134,7 +151,8 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
                     let k = item.get_str("itemKind").unwrap_or("");
                     let vname = item.get_str("vaultName").unwrap_or("");
                     let sub = item.get_str("subtitle").unwrap_or("");
-                    let _ = writeln!(io::stdout(), "{id}\t[{k}]\t{vname}\t{title}\t{sub}");
+                    let left = item.get_u64("daysLeft").map(|d| format!("\t({d} days left)")).unwrap_or_default();
+                    let _ = writeln!(io::stdout(), "{id}\t[{k}]\t{vname}\t{title}\t{sub}{left}");
                 }
             }
             Ok(0)
@@ -189,6 +207,27 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
                 {
                     let _ = writeln!(io::stdout(), "Password: {p}");
                 }
+                for (label, key) in [
+                    ("Provider", "provider"),
+                    ("Endpoint", "endpoint"),
+                    ("Prefix", "envPrefix"),
+                    ("Engine", "dbEngine"),
+                    ("Host", "host"),
+                    ("Port", "port"),
+                    ("Database", "databaseName"),
+                ] {
+                    if let Some(value) = data.get("devMeta").and_then(|m| m.get_str(key))
+                        && !value.is_empty()
+                    {
+                        let _ = writeln!(io::stdout(), "{:<10}{value}", format!("{label}:"));
+                    }
+                }
+                if let Some(notes) = data.get_str("notes")
+                    && !notes.is_empty()
+                {
+                    let notes = if *reveal { notes.replace('\n', "\n          ") } else { REDACTED.into() };
+                    let _ = writeln!(io::stdout(), "Notes:    {notes}");
+                }
                 if let Some(refs) = data.get("references").and_then(JsonValue::as_array)
                     && !refs.is_empty()
                 {
@@ -202,74 +241,37 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             }
             Ok(0)
         }
-        CliCommand::ItemCreate {
-            vault,
-            kind,
-            title,
-            domains,
-            username,
-            password_stdin,
-            notes_stdin,
-            env_prefix,
-            provider,
-            endpoint,
-            host,
-            port,
-            db_engine,
-            database_name,
-        } => {
-            let mut secret_pw = Zeroizing::new(String::new());
-            let mut secret_notes = Zeroizing::new(String::new());
-            if *password_stdin {
-                let mut buf = Zeroizing::new(String::new());
-                io::stdin()
-                    .read_to_string(&mut buf)
-                    .map_err(|e| CliRpcError::simple("io_error", format!("Failed reading password from stdin: {e}")))?;
-                *secret_pw = buf.trim_end_matches(&['\r', '\n'][..]).to_string();
-            } else if *notes_stdin {
-                let mut buf = Zeroizing::new(String::new());
-                io::stdin()
-                    .read_to_string(&mut buf)
-                    .map_err(|e| CliRpcError::simple("io_error", format!("Failed reading notes from stdin: {e}")))?;
-                *secret_notes = buf.to_string();
-            }
-
-            let mut dev_meta_fields = Vec::new();
-            if !env_prefix.is_empty() {
-                dev_meta_fields.push(("envPrefix", jstr(env_prefix.as_str())));
-            }
-            if !provider.is_empty() {
-                dev_meta_fields.push(("provider", jstr(provider.as_str())));
-            }
-            if !endpoint.is_empty() {
-                dev_meta_fields.push(("endpoint", jstr(endpoint.as_str())));
-            }
-            if !host.is_empty() {
-                dev_meta_fields.push(("host", jstr(host.as_str())));
-            }
-            if !port.is_empty() {
-                dev_meta_fields.push(("port", jstr(port.as_str())));
-            }
-            if !db_engine.is_empty() {
-                dev_meta_fields.push(("dbEngine", jstr(db_engine.as_str())));
-            }
-            if !database_name.is_empty() {
-                dev_meta_fields.push(("databaseName", jstr(database_name.as_str())));
-            }
-
-            let primary_domain = domains.first().map(String::as_str).unwrap_or("");
+        CliCommand::ItemCreate { vault, kind, fields } => {
+            let secret = read_secret(fields)?;
+            let text = |field: ItemField| {
+                let given = fields.set.iter().find(|(f, _)| *f == field).map_or("", |(_, value)| value.as_str());
+                if fields.stdin == Some(field) { secret.as_str() } else { given }
+            };
+            let dev_meta = [
+                ItemField::EnvPrefix,
+                ItemField::Provider,
+                ItemField::Endpoint,
+                ItemField::Host,
+                ItemField::Port,
+                ItemField::DbEngine,
+                ItemField::DatabaseName,
+            ];
             let mut params = vec![
                 ("itemKind", jstr(kind.as_str())),
-                ("title", jstr(title.as_str())),
-                ("domain", jstr(primary_domain)),
+                ("title", jstr(text(ItemField::Title))),
+                ("domain", jstr(text(ItemField::Domains))),
+                ("domains", domains(fields)),
+                ("username", jstr(text(ItemField::Username))),
+                ("password", jstr(text(ItemField::Password))),
+                ("notes", jstr(text(ItemField::Notes))),
                 (
-                    "domains",
-                    JsonValue::Array(domains.iter().map(|d| jstr(d.as_str())).collect()),
+                    "devMeta",
+                    obj(dev_meta
+                        .into_iter()
+                        .filter(|f| !text(*f).is_empty())
+                        .map(|f| (f.key(), jstr(text(f))))
+                        .collect()),
                 ),
-                ("username", jstr(username.as_str())),
-                ("password", jstr(secret_pw.as_str())),
-                ("notes", jstr(secret_notes.as_str())),
-                ("devMeta", obj(dev_meta_fields)),
             ];
             if let Some(v) = vault {
                 params.push(("vault", jstr(v.as_str())));
@@ -278,12 +280,77 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             if parsed.json {
                 let _ = writeln!(io::stdout(), "{}", data.to_json_string());
             } else {
-                let id = data
-                    .get("item")
-                    .and_then(|i| i.get_str("id"))
-                    .unwrap_or("");
-                let _ = writeln!(io::stdout(), "Saved item '{title}' ({id})");
+                let _ = writeln!(io::stdout(), "Saved item {}", saved_item(&data));
             }
+            Ok(0)
+        }
+        CliCommand::ItemEdit { item, vault, fields, clear } => {
+            let secret = read_secret(fields)?;
+            let mut set: Vec<(&str, JsonValue)> = fields
+                .set
+                .iter()
+                .filter(|(field, _)| *field != ItemField::Domains)
+                .map(|(field, value)| (field.key(), jstr(value.as_str())))
+                .collect();
+            if fields.names().any(|field| field == ItemField::Domains) {
+                set.push((ItemField::Domains.key(), domains(fields)));
+            }
+            if let Some(field) = fields.stdin {
+                set.push((field.key(), jstr(secret.as_str())));
+            }
+            let mut params = vec![
+                ("item", jstr(item.as_str())),
+                ("set", obj(set)),
+                ("clear", JsonValue::Array(clear.iter().map(|field| jstr(field.key())).collect())),
+            ];
+            if let Some(v) = vault {
+                params.push(("vault", jstr(v.as_str())));
+            }
+            let data = client.call("update_item", params, None)?;
+            if parsed.json {
+                let _ = writeln!(io::stdout(), "{}", data.to_json_string());
+                return Ok(0);
+            }
+            let changed: Vec<&str> = data
+                .get("changed")
+                .and_then(JsonValue::as_array)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(JsonValue::as_str)
+                .map(|key| ItemField::from_key(key).map_or(key, |field| field.option()))
+                .collect();
+            let _ = if changed.is_empty() {
+                writeln!(io::stdout(), "Nothing to change in item {}", saved_item(&data))
+            } else {
+                writeln!(io::stdout(), "Updated item {}: {}", saved_item(&data), changed.join(", "))
+            };
+            Ok(0)
+        }
+        CliCommand::ItemMove { op, item, vault } => {
+            let mut params = vec![("item", jstr(item.as_str()))];
+            if let Some(v) = vault {
+                params.push(("vault", jstr(v.as_str())));
+            }
+            let data = client.call(op, params, None)?;
+            if parsed.json {
+                let _ = writeln!(io::stdout(), "{}", data.to_json_string());
+                return Ok(0);
+            }
+            let name = saved_item(&data);
+            let text = |key: &str| data.get("item").and_then(|i| i.get_str(key)).unwrap_or("");
+            let _ = match *op {
+                "archive_item" => writeln!(io::stdout(), "Archived item {name}"),
+                "restore_item" => writeln!(io::stdout(), "Restored item {name} to vault '{}'", text("vaultName")),
+                _ => {
+                    let days = data.get("item").and_then(|i| i.get_u64("daysLeft"));
+                    let days = days.map(|d| format!(" for {d} days")).unwrap_or_default();
+                    writeln!(
+                        io::stdout(),
+                        "Moved item {name} to Recently Deleted{days}\nTo bring it back: kfold item restore {}",
+                        text("id")
+                    )
+                }
+            };
             Ok(0)
         }
         CliCommand::Read { reference } => {
@@ -447,4 +514,40 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             Ok(0)
         }
     }
+}
+
+fn domains(fields: &ItemFields) -> JsonValue {
+    let list = fields.set.iter().filter(|(field, _)| *field == ItemField::Domains);
+    JsonValue::Array(list.map(|(_, value)| jstr(value.as_str())).collect())
+}
+
+/// Names the item in a reply by its title and ID.
+fn saved_item(data: &JsonValue) -> String {
+    let text = |key: &str| data.get("item").and_then(|item| item.get_str(key)).unwrap_or("");
+    format!("'{}' ({})", text("title"), text("id"))
+}
+
+/// Reads the field that is given on standard input. Empty input means that the program before the
+/// pipe failed, not that there is nothing to keep.
+fn read_secret(fields: &ItemFields) -> Result<Zeroizing<String>, CliRpcError> {
+    let mut text = Zeroizing::new(String::new());
+    let Some(field) = fields.stdin else {
+        return Ok(text);
+    };
+    let name = field.option();
+    if io::stdin().is_terminal() {
+        let end = if cfg!(windows) { "Ctrl-Z and Enter" } else { "Ctrl-D" };
+        let _ = writeln!(io::stderr(), "[keyfold] Type the {name}, press Enter, then {end}. What you type is visible.");
+    }
+    io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|e| CliRpcError::simple("io_error", format!("Failed reading {name} from stdin: {e}")))?;
+    if field == ItemField::Password {
+        let end = text.trim_end_matches(['\r', '\n']).len();
+        text.truncate(end);
+    }
+    if text.trim().is_empty() {
+        return Err(CliRpcError::simple("empty_input", format!("Nothing to read for {name} on stdin; no item was changed.")));
+    }
+    Ok(text)
 }

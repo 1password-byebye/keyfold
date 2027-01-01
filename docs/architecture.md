@@ -11,7 +11,7 @@
 | [core/crypto](../core/crypto/src/) | 密钥派生、密钥包装、对象加密、设备配对、签名、通行密钥与验证码 |
 | [core/sync](../core/sync/src/) | 跟踪已认证的版本和父版本，识别历史缺口、重复版本和并发分支 |
 | [core/shortcuts](../core/shortcuts/src/) | 桌面快捷键的默认组合、保留键和跨操作冲突校验 |
-| [core/migration](../core/migration/src/) | 格式转换、网址和连接参数解析、导入预览、判重、提交及源文件校验 |
+| [core/migration](../core/migration/src/) | 格式转换、网址和连接参数解析、命令行编辑规则、导入预览、判重、提交及源文件校验 |
 | [core/update](../core/update/src/) | 版本比较、更新清单验签、安装包核对和自动检查的间隔 |
 | [core/ffi](../core/ffi/include/keyfold_ffi.h) | 为 Apple 的 Swift 和 Android 的 JNI 封装提供 C 接口 |
 | [Apple](../apps/apple/) · [Android](../apps/android/) · [Windows](../apps/windows/) | 界面、本地化、钥匙串或系统密钥存储、生物识别、凭据提供方、文件选择、持久化和生命周期。Windows 直接依赖 core crate |
@@ -112,7 +112,7 @@
 1. 本机保存加密版本并记录待发送对象。重传沿用同一份密文和对象标识。
 2. 直连通过 Bonjour 或 NSD 定位设备，发现结果不授予信任。握手与重连见[局域网同步设计](lan-sync.md)。中心通过分页列出候选对象，传输游标与本机可信进度分开保存。
 3. 收到对象后先查长度和摘要，再按[同步校验规则](security.md#设备信任与同步)认证。历史模块只接收已认证版本。缺少父版本时先补取或暂停。
-4. 并发修改保留各自分支，包括删除与编辑的冲突。用户解决冲突后，新版本引用双方父版本。本机持久化版本关系和可信进度后再确认。
+4. 并发修改保留各自分支，包括删除与编辑的冲突。需要用户选择的版本由 [core/sync](../core/sync/src/lib.rs) 的 `conflict_choices` 判断，已永久删除的版本不在其中。用户解决冲突后，新版本引用双方父版本。本机持久化版本关系和可信进度后再确认。
 
 ### 记录格式、历史与批次提交
 

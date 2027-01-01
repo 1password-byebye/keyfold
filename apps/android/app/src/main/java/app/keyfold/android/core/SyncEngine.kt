@@ -442,7 +442,7 @@ object SyncEngine {
                 continue
             }
             if (!KeyfoldNative.recordSupported(opened.plaintext)) throw TransportException("sync.unsupportedRecord")
-            val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)
+            val revB64 = Base64.getEncoder().encodeToString(opened.revisionId)
             val json = JsonParser.parseString(opened.plaintext.toString(Charsets.UTF_8)).asJsonObject
             val payload: DecodedPayload = when (json.get("recordType")?.asString) {
                 "vault" -> {
@@ -499,6 +499,14 @@ object SyncEngine {
         KeyfoldNative.headFirst(a, left, b, right) -> -1
         KeyfoldNative.headFirst(b, right, a, left) -> 1
         else -> 0
+    }
+
+    /** The versions of an item that the user has to choose from. Empty without a conflict. */
+    private fun conflictChoices(heads: List<LoginItem>): List<LoginItem> {
+        val choices = KeyfoldNative.conflictChoices(
+            ByteArray(heads.size) { if (heads[it].isPermanentlyDeleted) 2 else if (heads[it].isDeleted) 1 else 0 }
+        )
+        return heads.filterIndexed { index, _ -> choices[index] == 1.toByte() }
     }
 
     private fun evaluateHistory(
@@ -572,7 +580,6 @@ object SyncEngine {
         }
         val activeVaultIds = normalizedVaults.mapTo(hashSetOf()) { it.id }
         val fallbackVaultId = normalizedVaults.firstOrNull { it.isDefault }?.id ?: normalizedVaults.firstOrNull()?.id
-        val b64 = Base64.getEncoder()
 
         // 2. Evaluate Item DAGs
         for ((itemId, itemRecs) in itemGroups) {
@@ -587,9 +594,6 @@ object SyncEngine {
                 )
                 is DagOutcome.Resolved -> {
                     allHeads.addAll(outcome.headHexes)
-                    val headB64 = outcome.headHexes.mapNotNull { hex ->
-                        byRevHex[hex]?.revisionId?.let { b64.encodeToString(it) }
-                    }
                     val headItems = outcome.headHexes.mapNotNull { hex ->
                         (byRevHex[hex]?.payload as? DecodedPayload.Item)?.item
                     }.sortedWith { a, b ->
@@ -603,11 +607,13 @@ object SyncEngine {
                     }
                     val expiredHeads = headItems.filter { it.isExpiredInRecentlyDeleted(nowMs) }
 
+                    // A merge takes the first other head. One that was deleted for good holds nothing, so it comes last.
+                    val heads = headItems.sortedBy { it.isPermanentlyDeleted }.map { it.revisionIDBase64 }
                     fun normalizeItem(item: LoginItem): LoginItem {
                         val withVault = if (item.vaultId !in activeVaultIds && fallbackVaultId != null) {
                             item.copy(vaultId = fallbackVaultId)
                         } else item
-                        return withVault.copy(headRevisionIDsBase64 = headB64)
+                        return withVault.copy(headRevisionIDsBase64 = heads)
                     }
 
                     if (headItems.size > 1) {
@@ -615,22 +621,19 @@ object SyncEngine {
                         if (nonPurged.isNotEmpty()) {
                             itemHeadBranches[itemId] = nonPurged
                         }
+                        val choices = conflictChoices(headItems)
+                        val primary = activeHeads.firstOrNull() ?: archivedHeads.firstOrNull()
+                        if (choices.isNotEmpty() && primary != null) {
+                            conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, choices))
+                        }
                     }
 
                     when {
                         activeHeads.isNotEmpty() -> {
-                            val primary = normalizeItem(activeHeads.first())
-                            resolvedItems.add(primary)
-                            if (headItems.size > 1) {
-                                conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
-                            }
+                            resolvedItems.add(normalizeItem(activeHeads.first()))
                         }
                         archivedHeads.isNotEmpty() -> {
-                            val primary = normalizeItem(archivedHeads.first())
-                            archivedItems.add(primary)
-                            if (headItems.size > 1) {
-                                conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
-                            }
+                            archivedItems.add(normalizeItem(archivedHeads.first()))
                         }
                         trashedHeads.isNotEmpty() -> {
                             deletedItems.add(normalizeItem(trashedHeads.first()))

@@ -1351,7 +1351,9 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case .login:
             return username.isEmpty ? displayDomainsSummary : username
         case .apiCredential:
-            let parts = [devMeta.provider, username, devMeta.endpoint]
+            // A password that is part of the address does not belong in a list.
+            let endpoint = RustCryptoCore.urlHasEmbeddedUserinfo(devMeta.endpoint) ? "" : devMeta.endpoint
+            let parts = [devMeta.provider, username, endpoint]
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             return parts.isEmpty ? "API / AK-SK" : parts.prefix(2).joined(separator: " · ")

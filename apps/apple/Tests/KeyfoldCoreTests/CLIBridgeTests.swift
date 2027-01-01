@@ -158,10 +158,10 @@ import Testing
     // 2. Locked-vault on-demand unlock + approve via Master Password (wrong pw rejected, right pw unlocks & succeeds).
     let listOut = try await runKF(["--json", "item", "list", "--vault", "Agent-Dev"]) { prompt in
         #expect(prompt.isVaultLocked)
-        let badErr = await bridge.approvePendingWithMasterPassword("wrong-pw", grantWindow: true)
+        let badErr = await bridge.approvePendingWithMasterPassword("wrong-pw", for: prompt, grantWindow: true)
         #expect(badErr != nil)
         #expect(bridge.pendingApproval != nil)
-        let okErr = await bridge.approvePendingWithMasterPassword(masterPw, grantWindow: true)
+        let okErr = await bridge.approvePendingWithMasterPassword(masterPw, for: prompt, grantWindow: true)
         #expect(okErr == nil)
     }
     #expect(listOut.exitCode == 0)
@@ -171,12 +171,17 @@ import Testing
     #expect(!listOut.stdout.contains(stripeSecret))
     #expect(!listOut.stdout.contains("Bank"))
 
-    // 3. Inside interactive auth window, `kfold item get` succeeds with ZERO popup and REDACTS password by default!
+    // 3. Inside interactive auth window, `kfold item get` succeeds with ZERO popup and REDACTS password and notes by default!
     let getRedacted = try await runKF(["--json", "item", "get", "Stripe Test", "--vault", "Agent-Dev"])
     #expect(getRedacted.exitCode == 0)
     #expect(getRedacted.stdout.contains("[REDACTED]"))
     #expect(getRedacted.stdout.contains("kfold://Agent-Dev/Stripe%20Test/secret_key"))
     #expect(!getRedacted.stdout.contains(stripeSecret))
+    #expect(!getRedacted.stdout.contains("stripe staging key"))
+    let getRevealed = try await runKF(["--json", "item", "get", "Stripe Test", "--vault", "Agent-Dev", "--reveal"]) { _ in
+        bridge.approvePendingForTesting(grantWindow: false)
+    }
+    #expect(getRevealed.stdout.contains("stripe staging key"))
 
     // An approved command counts as use of the vault. `status` needs no approval and does not.
     vault.lastActive = .now - .seconds(200)
@@ -188,8 +193,8 @@ import Testing
     let dbCreate = try await runKF([
         "--json", "item", "create", "--kind", "db", "--title", "LiteralDB",
         "--host", "db.example", "--database", "Sales%20Europe", "--vault", "Agent-Dev"
-    ]) { _ in
-        let err = await bridge.approvePendingWithMasterPassword(masterPw, grantWindow: true)
+    ]) { prompt in
+        let err = await bridge.approvePendingWithMasterPassword(masterPw, for: prompt, grantWindow: true)
         #expect(err == nil)
     }
     try #require(dbCreate.exitCode == 0, "\(dbCreate.stderr)")
@@ -226,6 +231,43 @@ import Testing
         #expect(meta["dbScheme"] as? String == scheme)
     }
 
+    // 3b. Edit, delete, list and bring back an item. The open window covers the lists and no write.
+    let literalID = connection.id.uuidString
+    var asked: [String] = []
+    func change(_ args: [String]) async throws -> String {
+        let out = try await runKF(["item"] + args) { prompt in
+            asked.append(prompt.operation)
+            bridge.approvePendingForTesting(grantWindow: false)
+        }
+        #expect(out.exitCode == 0, "\(args): \(out.stderr)")
+        return out.stdout
+    }
+    let edited = try await change(["edit", "LiteralDB", "--title", "Orders", "--host", "new.example", "--clear", "database"])
+    #expect(edited == "Updated item 'Orders' (\(literalID)): title, host, database\n")
+    #expect(try await change(["delete", "orders"]).contains("kfold item restore \(literalID)"))
+    let gone = try await runKF(["item", "get", "Orders"])
+    #expect(gone.exitCode != 0 && gone.stderr.contains("'Orders' is in Recently Deleted"))
+    #expect(try await runKF(["item", "list", "--deleted"]).stdout.contains("\tOrders\t"))
+    _ = try await change(["restore", literalID])
+    _ = try await change(["archive", "Orders"])
+    #expect(try await runKF(["--json", "item", "list", "--archived"]).stdout.contains(literalID))
+    #expect(asked == ["update_item", "delete_item", "restore_item", "archive_item"])
+
+    // An interrupted command takes its prompt along.
+    func waitUntil(_ done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while !done(), .now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+    }
+    let interrupted = Process()
+    interrupted.executableURL = kfBinary
+    interrupted.arguments = ["--endpoint", sockPath, "item", "delete", "Bank"]
+    interrupted.standardError = FileHandle.nullDevice
+    try interrupted.run()
+    try await waitUntil { bridge.pendingApproval != nil }
+    interrupted.terminate()
+    try await waitUntil { bridge.auditLog.first?.outcome == "cancelled" }
+    #expect(bridge.pendingApproval == nil && bridge.auditLog.first?.targetSummary == "Bank, alice")
+
     // 4. Fail-closed ambiguity rejection when two vaults share an item title.
     let ambig = try await runKF(["--json", "item", "get", "DupItem"])
     #expect(ambig.exitCode != 0)
@@ -253,7 +295,7 @@ import Testing
     ]) { prompt in
         #expect(prompt.operation == "create_session")
         #expect(prompt.proposedSessionName == "Codex-Worker")
-        let err = await bridge.approvePendingWithMasterPassword(masterPw, grantWindow: false)
+        let err = await bridge.approvePendingWithMasterPassword(masterPw, for: prompt, grantWindow: false)
         #expect(err == nil)
     }
     #expect(authOut.exitCode == 0)
@@ -309,8 +351,8 @@ import Testing
     #expect(agentEscalation.stdout.contains("scope_denied"))
 
     // 8. Denial cooldown on L2 `kfold read` (alwaysConfirmSecretRead == true).
-    let readDenied = try await runKF(["--json", "read", "kfold://Agent-Dev/Staging%20PG/dsn"]) { _ in
-        bridge.denyPending()
+    let readDenied = try await runKF(["--json", "read", "kfold://Agent-Dev/Staging%20PG/dsn"]) { prompt in
+        bridge.denyPending(prompt)
     }
     #expect(readDenied.exitCode != 0)
     #expect(readDenied.stdout.contains("approval_denied"))

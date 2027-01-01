@@ -201,11 +201,6 @@ internal class VaultMergeStore(
         }
     }
 
-    @Suppress("USELESS_ELVIS")
-    private fun hasConcurrentHeads(item: LoginItem): Boolean =
-        (item.headRevisionIDsBase64 ?: emptyList()).size > 1 ||
-            item.id in conflictedIds
-
     /** A stored item in the engine's form, with its passkey private keys. */
     @Suppress("USELESS_ELVIS")
     private fun itemJson(stored: LoginItem): JsonObject {
@@ -224,7 +219,7 @@ internal class VaultMergeStore(
             add("sections", mergeGson.toJsonTree(item.sections ?: emptyList<FieldSection>()))
             add("passkeys", mergeGson.toJsonTree(item.resolvedPasskeys))
             addProperty("revision", item.revisionIDBase64)
-            addProperty("inConflict", hasConcurrentHeads(item))
+            addProperty("inConflict", item.id in conflictedIds)
         }
     }
 
